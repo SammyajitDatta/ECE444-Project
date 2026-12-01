@@ -6,7 +6,7 @@ import { mergePosting } from '../Jobs/components/mergePosting.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { authenticatedClient } from '../../api/profile.js'
 
-function DocumentRow({ doc, api, onRename }) {
+function DocumentRow({ doc, api, onRename, onDelete }) {
   const [editing, setEditing] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -18,6 +18,16 @@ function DocumentRow({ doc, api, onRename }) {
     try {
       onRename(await api('/documents/' + doc.id, 'PATCH', body))
       setEditing(false)
+    } catch (err) { setError(err.message) }
+    finally { setBusy(false) }
+  }
+  async function remove() {
+    if (!window.confirm('Delete "'+doc.title+'" from Documents and all applications using it?')) return
+    setBusy(true)
+    setError('')
+    try {
+      await api('/documents/'+doc.id, 'DELETE')
+      onDelete(doc.id)
     } catch (err) { setError(err.message) }
     finally { setBusy(false) }
   }
@@ -41,7 +51,7 @@ function DocumentRow({ doc, api, onRename }) {
       <button type="button" disabled={busy} onClick={() => setEditing(false)}>Cancel</button>
     </form> : <div><strong>{doc.title || doc.original_filename}</strong><small>{types[doc.document_type] || doc.document_type} · {doc.original_filename}</small></div>}
     <div className="entry-controls">{doc.source_resume_id && <Link to={'/resumes/' + doc.source_resume_id}>Open builder</Link>}{!editing && <button disabled={busy} onClick={() => setEditing(true)}>Rename</button>}
-      <button disabled={busy} onClick={download}>Download</button></div>
+      <button disabled={busy} onClick={download}>Download</button><button className="remove-action" disabled={busy} onClick={remove}>Delete</button></div>
     {error && <p className="auth-error" role="alert">{error}</p>}
   </li>
 }
@@ -91,6 +101,7 @@ export default function TrackingPage({ token, application = false }) {
     event.preventDefault()
     const form = event.currentTarget
     const body = new FormData(form)
+    const builder = event.nativeEvent.submitter?.dataset.builder
     const generate = event.nativeEvent.submitter?.value === 'generate'
     if (application) {
       for (const key of ['applied_at','follow_up_at']) {
@@ -108,7 +119,7 @@ export default function TrackingPage({ token, application = false }) {
     try {
       const result = await api(application ? '/applications' : '/documents', 'POST', body)
       if (application) {
-        navigate(generate ? '/resumes/new?applicationId=' + result.id : '/applications/' + result.id)
+        navigate(generate ? (builder ? '/resumes/'+builder : '/resumes/new?applicationId='+result.id) : '/applications/'+result.id)
         return
       }
       setDocs(rows => [result, ...rows])
@@ -149,7 +160,7 @@ export default function TrackingPage({ token, application = false }) {
       {!application && <div className="editor-fields"><label>Search documents<input type="search" value={query} onChange={e => setQuery(e.target.value)} /></label></div>}
       {listError && <p role="alert">{listError} <button onClick={() => { setLoading(true); setReload(n => n + 1) }}>Retry</button></p>}
       {loading ? <p role="status">Loading documents…</p> : <ul className="entry-list">{filtered.map(doc => <DocumentRow key={doc.id} doc={doc} api={api}
-        onRename={updated => setDocs(rows => rows.map(row => row.id === updated.id ? updated : row))} />)}</ul>}
+        onDelete={id=>setDocs(rows=>rows.filter(row=>row.id!==id))} onRename={updated => setDocs(rows => rows.map(row => row.id === updated.id ? updated : row))} />)}</ul>}
       {!loading && !listError && !filtered.length && <p className="empty-state">{query ? 'No matching documents.' : 'No documents uploaded yet.'}</p>}
     </section>}
   </main>

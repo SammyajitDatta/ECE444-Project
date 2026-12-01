@@ -1,7 +1,7 @@
 import ApplicationDocuments from './ApplicationDocuments.jsx'
 import { statuses, label, localTime, postingSections } from './applicationFields.js'
 
-export default function JobFields({ job, status, onStatus, busy, api, version = 0, companyProps, companyNote }) {
+export default function JobFields({ job, status, onStatus, busy, api, version = 0, companyProps, companyNote, onCleared, onClearing }) {
   const options = ['Full time','Part time','Contract','Internship','Co-op','Temporary','Volunteer','Other']
   if (job.employment_type && !options.includes(job.employment_type)) options.push(job.employment_type)
   const dateValue = key => job[key] ? (job.id ? localTime(job[key]) : job[key]) : ''
@@ -12,7 +12,7 @@ export default function JobFields({ job, status, onStatus, busy, api, version = 
       <label><span>Status <small className="required-label">Required</small></span><select name="status" required value={status} onChange={e=>onStatus(e.target.value)}>{statuses.map(value=><option key={value} value={value}>{label(value)}</option>)}</select></label>
       <label>Location<input name="location" maxLength={220} defaultValue={job.location || ''}/></label>
     </fieldset>
-    <ApplicationDocuments documents={job.documents} draftId={job.draft_resume_id} pending={status==='pending'} busy={busy} api={api}/>
+    <ApplicationDocuments onClearing={onClearing} onCleared={onCleared} applicationId={job.id} documents={job.documents} draftId={job.draft_resume_id} pending={status==='pending'} busy={busy} api={api}/>
     <fieldset className="editor-fields" disabled={busy} key={'details'+version}>
     <label>Job posting URL<input type="url" name="source_url" defaultValue={job.source_url || ''}/></label>
     <label>Job type<select name="employment_type" defaultValue={job.employment_type || ''}><option value="">Select job type</option>{options.map(value => <option key={value}>{value}</option>)}</select></label>

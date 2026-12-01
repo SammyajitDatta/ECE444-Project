@@ -100,3 +100,7 @@
 .resume-action label:focus-within { outline:2px solid var(--color-focus); }
 .resume-action select { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; }
 .resume-search { box-sizing:border-box; width:100%; padding:.65rem .85rem; background:var(--color-surface); color:var(--color-text); border:1px solid var(--color-border); border-radius:.5rem; font:inherit; }
+
+.resume-list article { display:flex; flex-direction:column; align-items:start; gap:.6rem; padding:1rem; border:1px solid var(--color-border); border-radius:.55rem; background:var(--color-surface); }
+.resume-list article a { padding:0; border:0; }
+.resume-list article button { margin-top:auto; padding:.3rem .6rem; color:var(--color-error); }

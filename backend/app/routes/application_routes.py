@@ -23,6 +23,8 @@ from app.routes.tracking_routes import (
     TYPES,
     application_json,
     attach_document,
+    attach_selected,
+    remove_builder,
     pdf_upload,
     resolve_company,
     save_document,
@@ -76,9 +78,9 @@ class InterviewFields(Fields):
 
     interview_type: Annotated[str, Field(max_length=60)] | None = None
 
-    status: Literal["scheduled", "completed", "cancelled", "rescheduled", "no_show"] = (
-        "scheduled"
-    )
+    status: Literal[
+        "pending", "scheduled", "completed", "cancelled", "rescheduled", "no_show"
+    ] = "scheduled"
 
     start_at: AwareDatetime | None = None
 
@@ -134,15 +136,64 @@ def detail(row):
         follow_up_at=iso(row.follow_up_at),
     )
     result["interviews"] = [
-        {
-            key: iso(getattr(item, key))
-            if key in {"start_at", "end_at"}
-            else getattr(item, key)
-            for key in ("id", *InterviewFields.model_fields)
-        }
-        for item in row.interviews
+        interview_json(item, expanded=True) for item in row.interviews
     ]
     return result
+
+
+def interview_json(item, expanded=False):
+    keys = (
+        "id",
+        "title",
+        "status",
+        "start_at",
+        "end_at",
+        "location",
+        "meeting_url",
+        "interview_type",
+        "round_number",
+    )
+    if expanded:
+        keys += (
+            "preparation_notes",
+            "feedback",
+            "interviewer_names",
+            "interviewer_emails",
+            "questions",
+            "outcome",
+            "timezone_name",
+            "meeting_id",
+            "follow_up_at",
+            "completed_at",
+            "transcript_document_id",
+        )
+    result = {key: getattr(item, key) for key in keys}
+    for key in ("start_at", "end_at", "follow_up_at", "completed_at"):
+        if value := result.get(key):
+            result[key] = (
+                value if value.tzinfo else value.replace(tzinfo=UTC)
+            ).isoformat()
+    if not item.start_at:
+        result["status"] = "pending"
+    return result
+
+
+@tracking.get("/interviews")
+def all_interviews():
+    query = (
+        db.select(Interview, JobApplication.id, Job.company_name_raw, Job.title)
+        .join(Interview.application)
+        .join(JobApplication.job)
+        .where(JobApplication.user_id == g.owner)
+        .order_by(Interview.start_at.asc().nulls_last(), Interview.id)
+    )
+    return jsonify(
+        [
+            interview_json(item)
+            | {"application_id": app_id, "company": company, "position": position}
+            for item, app_id, company, position in db.session.execute(query)
+        ]
+    )
 
 
 @tracking.get("/applications/page")
@@ -243,6 +294,7 @@ def application_detail(app_id):
                     )
                     row.last_status_at = utcnow()
                 setattr(row, key, value)
+        attach_selected(row)
         for kind, upload in uploads.items():
             title = unique_title(
                 f"{row.job.company_name_raw}_{row.job.title}"[: 219 - len(kind)]
@@ -262,13 +314,55 @@ def application_detail(app_id):
     return jsonify(detail(row))
 
 
+@tracking.delete("/applications/<int:app_id>/attachments/<kind>")
+def clear_attachment(app_id, kind):
+    if kind not in TYPES:
+        abort(404)
+    expected = request.get_json()
+    if (
+        not isinstance(expected, dict)
+        or "document_id" not in expected
+        or "builder_id" not in expected
+    ):
+        abort(400, "Identify the attachment to clear.")
+    with storage_transaction():
+        row = owned(app_id, True)
+        link = next(
+            (item for item in row.job.documents if item.document.document_type == kind),
+            None,
+        )
+        context = (
+            db.session.get(ApplicationResume, row.id) if kind == "resume" else None
+        )
+        builder = None
+        if link and link.document.export_record:
+            builder = link.document.export_record.resume_id
+        elif context and not link:
+            builder = context.resume_id
+        if (
+            expected["document_id"] != (link.document_id if link else None)
+            or expected["builder_id"] != builder
+        ):
+            abort(409, "The attachment changed. Reload this application.")
+        if link:
+            db.session.delete(link)
+        if kind in {"resume", "cover_letter"}:
+            setattr(row, kind + "_document_id", None)
+        if context:
+            db.session.delete(context)
+            db.session.flush()
+        if builder and expected.get("delete_builder") is True:
+            remove_builder(builder)
+    return jsonify(detail(row))
+
+
 @tracking.post("/applications/<int:app_id>/interviews")
 @tracking.put("/applications/<int:app_id>/interviews/<int:interview_id>")
 def save_interview(app_id, interview_id=None):
     row = owned(app_id, True)
-    if row.status != "interviewing":
-        abort(409, "Set the application to interviewing to edit interviews")
     data = payload(InterviewFields)
+    if not data.start_at:
+        data.status = "pending"
     if data.start_at and data.end_at and data.end_at < data.start_at:
         abort(400, "End time must follow start time")
     if interview_id is None:
@@ -279,6 +373,8 @@ def save_interview(app_id, interview_id=None):
             id=interview_id, application_id=row.id
         ).first() or abort(404, "Interview unavailable")
     for key, value in data.model_dump().items():
+        if value and key in {"start_at", "end_at"}:
+            value = value.astimezone(UTC)
         setattr(item, key, value)
     db.session.commit()
     return jsonify(detail(row)), 201 if interview_id is None else 200

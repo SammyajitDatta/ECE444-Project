@@ -89,8 +89,10 @@ def create_app() -> Flask:
                     "SELECT document_id, id FROM resumes WHERE document_id IS NOT NULL "
                     "ON CONFLICT (document_id) DO NOTHING"
                 )
-                migration = env_path.parent / "migrations" / "20261201_job_posting_sections.sql"
-                connection.execute(text(migration.read_text(encoding="utf-8")))
+                for filename in ("20261201_job_posting_sections.sql", "20261201_interview_pending.sql"):
+                    migration = env_path.parent / "migrations" / filename
+                    connection.execute(text(migration.read_text(encoding="utf-8")))
+
 
     from app.routes import ai_routes, resume_routes  # noqa: F401 - attach routes to the blueprints
     from app.routes.application_routes import tracking

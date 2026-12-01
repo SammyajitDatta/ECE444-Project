@@ -19,7 +19,7 @@ class Interview(TimestampMixin, db.Model):
     round_number = db.Column(db.Integer)
     interview_type = db.Column(db.String(60))
     title = db.Column(db.String(220))
-    status = db.Column(db.String(30), nullable=False, default="scheduled")
+    status = db.Column(db.String(30), nullable=False, default="pending")
     start_at = db.Column(db.DateTime(timezone=True))
     end_at = db.Column(db.DateTime(timezone=True))
     timezone_name = db.Column(db.String(80))
@@ -52,7 +52,7 @@ class Interview(TimestampMixin, db.Model):
             "round_number IS NULL OR round_number >= 1", name="ck_interview_round"
         ),
         CheckConstraint(
-            "status IN ('scheduled','completed','cancelled','rescheduled','no_show')",
+            "status IN ('pending','scheduled','completed','cancelled','rescheduled','no_show')",
             name="ck_interview_status",
         ),
         Index("ix_interviews_start_at", "start_at"),

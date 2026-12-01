@@ -12,6 +12,7 @@ from app.routes.application_routes import owned
 from app.routes.tracking_routes import (
     attach_document,
     pdf_upload,
+    remove_builder,
     save_document,
     storage_transaction,
     tracking,
@@ -26,6 +27,13 @@ def can_attach(application, resume):
     return not doc or bool(
         doc.export_record and doc.export_record.resume_id == resume.id
     )
+
+
+@tracking.delete("/resumes/<uuid:key>")
+def delete_resume(key):
+    with storage_transaction():
+        remove_builder(str(key))
+    return "", 204
 
 
 @tracking.get("/resumes")

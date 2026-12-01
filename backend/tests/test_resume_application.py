@@ -146,3 +146,97 @@ def test_create_at_each_application_status(api):
     assert (
         client.post("/api/applications", data={"status": "unknown"}).status_code == 400
     )
+
+
+def test_reuse_clear_and_delete_attachments(api):
+    client, _, other = api
+    base = {"company": "Example", "position": "Engineer"}
+    first = client.post("/api/applications", data=base).json["id"]
+    path = f"/api/applications/{first}"
+    draft = {
+        "title": "Draft",
+        "style": "academic",
+        "bars": False,
+        "photo": "",
+        "name": "Test",
+        "headline": "",
+        "contact": {},
+        "sections": [],
+    }
+    key = str(uuid4())
+    resume = "/api/resumes/" + key
+    assert (
+        client.put(
+            resume, json={"revision": 0, "draft": draft, "application_id": first}
+        ).status_code
+        == 200
+    )
+    file = BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    writer.write(file)
+    file.seek(0)
+    doc_id = client.post(
+        resume + "/export",
+        data={"file": (file, "test.pdf"), "revision": "1", "application_id": first},
+    ).json["document_id"]
+    doc = f"/api/documents/{doc_id}"
+    assert client.get("/api/documents?type=cover_letter").json == []
+    assert client.get("/api/documents?type=resume").json[0]["id"] == doc_id
+    assert client.delete(doc, headers=other).status_code == 404
+    assert client.delete(resume, headers=other).status_code == 404
+    assert (
+        client.post(
+            "/api/applications",
+            data={**base, "resume_document_id": doc_id},
+            headers=other,
+        ).status_code
+        == 404
+    )
+    assert (
+        client.patch(
+            path, data={"fields": "{}", "transcript_document_id": doc_id}
+        ).status_code
+        == 404
+    )
+    second = client.post(
+        "/api/applications", data={**base, "resume_document_id": doc_id}
+    ).json
+    assert second["documents"][0]["id"] == doc_id
+    clear = path + "/attachments/resume"
+    assert (
+        client.delete(clear, json={"document_id": None, "builder_id": key}).status_code
+        == 409
+    )
+    result = client.delete(clear, json={"document_id": doc_id, "builder_id": key})
+    assert result.json["documents"] == [] and result.json["draft_resume_id"] is None
+    assert client.get(resume + "?context=1").json["application"] is None
+    fresh = str(uuid4())
+    assert (
+        client.put(
+            "/api/resumes/" + fresh,
+            json={"revision": 0, "draft": draft, "application_id": first},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.delete(
+            clear,
+            json={"document_id": None, "builder_id": fresh, "delete_builder": True},
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/resumes/" + fresh).status_code == 404
+    assert (
+        client.patch(path, data={"fields": "{}", "resume_document_id": doc_id}).json[
+            "documents"
+        ][0]["id"]
+        == doc_id
+    )
+    assert client.delete(resume).status_code == 204
+    assert client.get(path).json["documents"][0]["source_resume_id"] is None
+    assert client.get(doc + "/download").status_code == 200
+    assert client.delete(doc).status_code == 204
+    assert client.get(doc + "/download").status_code == 404
+    assert client.get(path).json["documents"] == []
+    assert client.get(f"/api/applications/{second['id']}").json["documents"] == []

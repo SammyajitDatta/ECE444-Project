@@ -168,11 +168,22 @@ function ResumeList({api}) {
     api('/resumes').then(items=>{if(active)setRows(items)}).catch(err=>{if(active)setError(err.message)})
     return ()=>{active=false}
   },[api])
+  const [deleting,setDeleting]=useState(null)
+  async function remove(row) {
+    if(!window.confirm('Delete "'+row.title+'" from Your resumes? Exported PDFs will remain available.'))return
+    setDeleting(row.id)
+    setError('')
+    try {
+      await api('/resumes/'+row.id,'DELETE')
+      setRows(previous=>previous.filter(item=>item.id!==row.id))
+    } catch(err){setError(err.message)}
+    finally{setDeleting(null)}
+  }
   const matches=rows?.filter(row=>row.title.toLowerCase().includes(query.trim().toLowerCase()))
   return <main className="resume-home"><div className="resume-inline"><h1>Your resumes</h1><Link className="primary-action" to="/resumes/new">Create resume</Link></div>
     <input type="search" className="resume-search" aria-label="Search resumes by name" placeholder="Search resumes by name" value={query} onChange={e=>setQuery(e.target.value)}/>
-    {error ? <p role="alert">{error}</p> : !rows ? <p>Loading resumes…</p> : matches.length ?
-      <div className="resume-list">{matches.map(row=><Link key={row.id} to={'/resumes/'+row.id}>{row.title}</Link>)}</div> :
+    {error && <p role="alert">{error}</p>}{!rows ? <p>Loading resumes…</p> : matches.length ?
+      <div className="resume-list">{matches.map(row=><article key={row.id}><Link to={'/resumes/'+row.id}>{row.title}</Link><button className="remove-action" disabled={deleting!==null} onClick={()=>remove(row)}>Delete</button></article>)}</div> :
       <p>{rows.length ? 'No matching resumes.' : 'Your saved resumes will appear here.'}</p>}</main>
 }
 

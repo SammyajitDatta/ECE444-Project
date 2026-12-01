@@ -11,9 +11,17 @@ from sqlalchemy.dialects.postgresql import insert
 from werkzeug.exceptions import HTTPException, abort
 
 from app.extensions import db
-from app.models import Company, Document, Job, JobApplication, JobDocument, User
+from app.models import (
+    Company,
+    Document,
+    Interview,
+    Job,
+    JobApplication,
+    JobDocument,
+    User,
+)
 from app.models.common import normalize_name, utcnow
-from app.models.resume import ApplicationResume
+from app.models.resume import ApplicationResume, Resume, ResumeExport
 from app.repos.storage_repository import get_storage_repository
 from app.schemas.job_extras import JobExtras, Status, apply_job_extras
 
@@ -132,6 +140,8 @@ def create_document():
 @tracking.get("/documents")
 def documents():
     docs = Document.query.filter_by(user_id=g.owner).order_by(Document.id.desc())
+    if kind := request.args.get("type"):
+        docs = docs.filter_by(document_type=kind)
     return jsonify([document_json(doc) for doc in docs])
 
 
@@ -188,6 +198,64 @@ def attach_document(application, doc):
         application.resume_document_id = doc.id
     elif doc.document_type == "cover_letter":
         application.cover_letter_document_id = doc.id
+
+
+def attach_selected(application):
+    for kind in TYPES:
+        field = kind + "_document_id"
+        if field not in request.form:
+            continue
+        if kind in request.files:
+            abort(400, "Choose either a saved document or a file for each slot.")
+        doc = Document.query.filter_by(
+            id=request.form.get(field, type=int), user_id=g.owner, document_type=kind
+        ).first_or_404()
+        attach_document(application, doc)
+
+
+def remove_builder(key):
+    resume = (
+        Resume.query.filter_by(id=key, user_id=g.owner).with_for_update().first_or_404()
+    )
+    ApplicationResume.query.filter_by(resume_id=key).delete()
+    ResumeExport.query.filter_by(resume_id=key).delete()
+    db.session.delete(resume)
+
+
+@tracking.delete("/documents/<int:document_id>")
+def delete_document(document_id):
+    backup = key = None
+    storage = get_storage_repository()
+    try:
+        with storage_transaction():
+            doc = Document.query.filter_by(
+                id=document_id, user_id=g.owner
+            ).first_or_404()
+            # Clear the document FK only; composite owner keys must stay intact.
+            for field in ("resume_document_id", "cover_letter_document_id"):
+                JobApplication.query.filter_by(**{field: doc.id}).update({field: None})
+            Interview.query.filter_by(transcript_document_id=doc.id).update(
+                {"transcript_document_id": None}
+            )
+            JobDocument.query.filter_by(document_id=doc.id).delete()
+            Resume.query.filter_by(document_id=doc.id).update(
+                {"document_id": None, "exported_revision": None}
+            )
+            ResumeExport.query.filter_by(document_id=doc.id).delete()
+            key = doc.file_url.lstrip("/") if doc.file_url else None
+            Document.query.filter_by(id=doc.id).delete()
+            if key:
+                try:
+                    backup = storage.read(key)
+                except FileNotFoundError:
+                    pass
+                if backup is not None:
+                    storage.delete(key)
+    except Exception:
+        if backup is not None:
+            storage.save(key, backup)
+        raise
+    return "", 204
 
 
 def application_json(application):
@@ -307,6 +375,7 @@ def create_application():
             notes=request.form.get("notes") or None,
         )
         db.session.add(application)
+        attach_selected(application)
         prefix = "_".join(f"{matched.name} {position}".split())
         for kind, upload in uploads.items():
             title = unique_title(f"{prefix[: 219 - len(kind)]}_{kind}")

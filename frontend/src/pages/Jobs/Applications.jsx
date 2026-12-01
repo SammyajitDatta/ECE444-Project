@@ -1,7 +1,8 @@
+import { InterviewNotes, InterviewOrder, InterviewSchedule, interviewStatuses, sortedInterviews } from './Interviews.jsx'
 import { applicationFields, statuses, label, localTime } from './components/applicationFields.js'
 import JobFields from './components/JobFields.jsx'
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { authenticatedClient } from '../../api/profile.js'
 import './applications.css'
 
@@ -49,15 +50,16 @@ export function ApplicationBoard({ token }) {
 
 const interviewFields = [
   ['title','Interview title','text',220], ['round_number','Round','number'], ['interview_type','Interview type','text',60],
-  ['status','Interview status',['scheduled','completed','cancelled','rescheduled','no_show']],
+  ['status','Interview status',interviewStatuses],
   ['start_at','Start time','datetime-local'], ['end_at','End time','datetime-local'], ['location','Location','text',250],
   ['meeting_url','Meeting link','url'], ['preparation_notes','Preparation notes','textarea'], ['feedback','Feedback','textarea'],
 ]
 
-function Editor({ fields, record, save, cancel, generate, api }) {
+function Editor({ fields, record, save, cancel, generate, api, onCleared }) {
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
-  const [status,setStatus] = useState(record.status)
+  const [status,setStatus] = useState(record.status || 'pending')
+  const [hasStart,setHasStart]=useState(Boolean(record.start_at))
   const initial = (key,type) => type === 'datetime-local' && record[key] ? localTime(record[key]) : record[key] ?? (Array.isArray(type) ? type[0] : '')
   async function submit(event) {
     event.preventDefault()
@@ -78,42 +80,51 @@ function Editor({ fields, record, save, cancel, generate, api }) {
     setError('')
     try {
       const openingResume = event.nativeEvent.submitter?.value === 'generate'
+      const builder = event.nativeEvent.submitter?.dataset.builder
       const files = new FormData()
       for (const [key, value] of data) {
-        if (value instanceof File && value.name) files.set(key, value)
+        if ((value instanceof File && value.name) || key.endsWith('_document_id')) files.set(key, value)
       }
       if (Array.from(files.keys()).length) {
         files.set('fields', JSON.stringify(body))
         await save(files)
       } else if (!openingResume || Object.keys(body).length) await save(body)
-      if (openingResume) generate()
+      if (openingResume) generate(builder)
     } catch (err) { setError(err.message) }
     finally { setBusy(false) }
   }
   return <form onSubmit={submit}><div className="section-heading"><h2>{generate ? 'Application details' : 'Interview details'}</h2>
     <button className="primary-action" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button></div>
-    {error && <p role="alert" className="auth-error">{error}</p>}{generate ? <JobFields job={record} status={status} onStatus={setStatus} busy={busy} api={api}/> :
+    {error && <p role="alert" className="auth-error">{error}</p>}{generate ? <JobFields onClearing={setBusy} onCleared={onCleared} job={record} status={status} onStatus={setStatus} busy={busy} api={api}/> :
       <fieldset className="editor-fields" disabled={busy}>{fields.map(([key,name,type,maxLength]) => {
     const props = { name:key, defaultValue:initial(key,type), required:['title','position','company','status'].includes(key) }
     return <label key={key} className={type === 'textarea' ? 'wide' : ''}><span>{name} {props.required && <small className="required-label">Required</small>}</span>
-      {Array.isArray(type) ? <select {...props} onChange={key === 'status' ? e => setStatus(e.target.value) : undefined}>{type.map(s => <option key={s} value={s}>{label(s)}</option>)}</select> :
-        type === 'textarea' ? <textarea {...props} rows={3}/> : <input {...props} type={type} maxLength={maxLength} min={type === 'number' ? 1 : undefined}/>}</label>
+      {Array.isArray(type) ? <select name={key} required={props.required} value={status} onChange={e => setStatus(e.target.value)}>{type.map(s => <option key={s} value={s} disabled={!hasStart && s !== 'pending'}>{label(s)}</option>)}</select> :
+        type === 'textarea' ? <textarea {...props} rows={3}/> : <input {...props} type={type} onChange={key === 'start_at' ? e => {
+          const timed=Boolean(e.target.value)
+          setHasStart(timed)
+          if(!timed)setStatus('pending')
+          else if(!hasStart && status==='pending')setStatus('scheduled')
+        } : undefined} maxLength={maxLength} min={type === 'number' ? 1 : undefined}/>}</label>
   })}</fieldset>}
     {cancel && <div className="editor-actions"><button type="button" disabled={busy} onClick={cancel}>Cancel</button></div>}</form>
 }
 
 export function ApplicationDetail({ token }) {
-  const { id } = useParams()
-  return <Detail key={id} token={token} id={id}/>
+  const { id, tab='details' } = useParams()
+  if (!['details','interviews'].includes(tab)) return <Navigate replace to={'/applications/'+id}/>
+  return <Detail key={id+'/'+tab} token={token} id={id} tab={tab}/>
 }
 
-function Detail({ token,id }) {
+function Detail({ token,id,tab }) {
   const api = useMemo(() => authenticatedClient(token), [token])
   const navigate = useNavigate()
   const path = '/applications/' + id
   const [params] = useSearchParams()
   const [row,setRow] = useState(null)
-  const [tab,setTab] = useState('details')
+  const [version,setVersion] = useState(0)
+  const [order,setOrder] = useState('asc')
+  const {hash}=useLocation()
   const [editor,setEditor] = useState(null)
   const [notice,setNotice] = useState('')
   const [error,setError] = useState('')
@@ -122,34 +133,42 @@ function Detail({ token,id }) {
     api(path).then(data => { if (active) setRow(data) }).catch(err => { if (active) setError(err.message) })
     return () => { active = false }
   }, [api,path])
+  const loaded=Boolean(row)
+  useEffect(()=>{
+    if (!loaded || tab!=='interviews' || !/^#interview-\d+$/.test(hash))return
+    const target=document.getElementById(hash.slice(1))
+    target?.focus({preventScroll:true})
+    target?.scrollIntoView({block:'center'})
+  },[loaded,tab,hash])
   async function save(body) {
     const interview = tab === 'interviews'
     const url = interview ? path + '/interviews' + (editor.id ? '/' + editor.id : '') : path
     setRow(await api(url, interview ? (editor.id ? 'PUT' : 'POST') : 'PATCH', body))
     setEditor(null)
+    setVersion(value=>value+1)
     setNotice(interview ? 'Interview saved.' : 'Application updated.')
   }
   return <main className="workspace board"><Link to={'/applications?' + params}>← Applications</Link>
     {error ? <p role="alert">{error}</p> : !row ? <p>Loading application…</p> : <>
     <p>{row.company}</p><h1>{row.position}</h1>
     <section className="editor-card application-flow">
-    <div className="entry-controls">{(row.status === 'interviewing' ? ['details','interviews'] : ['details']).map(key =>
-      <button key={key} aria-pressed={tab === key} onClick={() => { setTab(key); setEditor(null); setNotice('') }}>{label(key)}</button>)}</div>
-    {tab === 'details' ? <Editor key={JSON.stringify(row)} fields={applicationFields} record={row} save={save}
-      api={api} generate={() => {
-        const resume = row.draft_resume_id || row.documents.find(doc => doc.document_type === 'resume')?.source_resume_id
+    <nav className="application-tabs" aria-label="Application tabs">{['details','interviews'].map(key =>
+      <Link key={key} aria-current={tab===key ? 'page' : undefined} to={{pathname:key==='details' ? path : path+'/interviews',search:params.toString()}}>{label(key)}</Link>)}</nav>
+    {tab === 'details' ? <Editor key={version} onCleared={setRow} fields={applicationFields} record={row} save={save}
+      api={api} generate={resume => {
         navigate(resume ? '/resumes/' + resume : '/resumes/new?applicationId=' + row.id)
       }}/> : <>
-      <ul className="entry-list">{row.interviews.map(item => <li key={item.id}><div><strong>{item.title || 'Interview'}</strong>
-        <small>{item.start_at ? new Date(item.start_at).toLocaleString() : 'Time pending'} · {label(item.status)}</small>
-        {item.meeting_url && /^https?:\/\//i.test(item.meeting_url) && <a href={item.meeting_url} target="_blank" rel="noreferrer">Meeting link</a>}</div>
-        <button onClick={() => { setEditor(item); setNotice('') }}>Edit interview</button>
-        <details className="interview-notes">
-          <summary>Preparation notes</summary>
-          <p>{item.preparation_notes?.trim() || 'No preparation notes yet.'}</p>
-        </details></li>)}</ul>
-      {editor ? <Editor key={editor.id || 'new'} fields={interviewFields} record={editor} save={save} cancel={() => setEditor(null)}/> :
-        <button className="primary-action" onClick={() => { setEditor({}); setNotice('') }}>Add interview</button>}
+      <div className="interview-actions"><button className="primary-action" onClick={()=>{setEditor({});setNotice('')}}>Add interview</button>
+        <InterviewOrder value={order} change={setOrder}/></div>
+      {editor && !editor.id && <Editor key="new" fields={interviewFields} record={editor} save={save} cancel={()=>setEditor(null)}/>}
+      <ul className="interview-list">{sortedInterviews(row.interviews,order).map(item=><li className="interview-card" key={item.id} id={'interview-'+item.id} tabIndex={-1}>
+        <div className="interview-heading"><div><h2>{item.title || 'Interview'}</h2><span>{[label(item.status),item.round_number && 'Round '+item.round_number,item.interview_type].filter(Boolean).join(' · ')}</span></div>
+        <button type="button" aria-expanded={editor?.id===item.id} onClick={()=>{setEditor(item);setNotice('')}}>Edit interview</button></div>
+        <InterviewSchedule item={item} meeting/>
+        <InterviewNotes item={item} api={api}/>
+        {editor?.id===item.id && <Editor key={item.id} fields={interviewFields} record={editor} save={save} cancel={()=>setEditor(null)}/>}
+      </li>)}</ul>
+      {!row.interviews.length && !editor && <p>No interviews yet.</p>}
     </>}{notice && <p className="success" role="status">{notice}</p>}</section></>}
   </main>
 }

@@ -1,5 +1,6 @@
 import { Routes, Route, Navigate, useLocation } from 'react-router'
 import { ApplicationBoard, ApplicationDetail } from './pages/Jobs/Applications.jsx'
+import InterviewsPage from './pages/Jobs/Interviews.jsx'
 import TrackingPage from './pages/Tracking/TrackingPage.jsx'
 import PasswordRecovery from './components/PasswordRecovery.jsx'
 import Navbar from './components/Navbar.jsx'
@@ -62,7 +63,7 @@ function App() {
     <Routes>
       <Route path="/login" element={<SignInPage onAuthenticated={setSession} />} />
       <Route path="/register" element={<RegisterPage onAuthenticated={setSession} />} />
-      <Route path="*" element={<Navigate to="/login" replace state={{ from: location.pathname + location.search }} />} />
+      <Route path="*" element={<Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash }} />} />
     </Routes>
   )
 
@@ -78,10 +79,11 @@ function App() {
       <Route path="/resumes/:resumeId?" element={<Suspense fallback={<p>Opening resumes…</p>}><ResumePage token={session.access_token} /></Suspense>} />
       <Route path="/documents" element={<TrackingPage key="documents" token={session.access_token} />} />
       <Route path="/applications" element={<ApplicationBoard token={session.access_token} />} />
-      <Route path="/applications/:id" element={<ApplicationDetail token={session.access_token} />} />
+      <Route path="/interviews" element={<InterviewsPage token={session.access_token} />} />
+      <Route path="/applications/:id/:tab?" element={<ApplicationDetail token={session.access_token} />} />
       <Route path="/applications/new" element={<TrackingPage key="application" application token={session.access_token} />} />
       <Route path="/profile/:section?" element={<ProfilePage token={session.access_token} onUserChange={updateUser} onExpired={endSession} />} />
-      <Route path="*" element={<Navigate to={(location.state?.from?.startsWith('/profile') || location.state?.from?.startsWith('/applications') || location.state?.from?.startsWith('/resumes') || location.state?.from === '/documents') ? location.state.from : '/'} replace />} />
+      <Route path="*" element={<Navigate to={(location.state?.from?.startsWith('/profile') || location.state?.from?.startsWith('/applications') || location.state?.from?.startsWith('/resumes') || location.state?.from?.startsWith('/interviews') || location.state?.from === '/documents') ? location.state.from : '/'} replace />} />
     </Routes>
   </>
 }
