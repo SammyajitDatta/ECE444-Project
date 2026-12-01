@@ -74,7 +74,7 @@ function Editor({ fields, record, save, cancel, generate, api, onCleared }) {
     const data = new FormData(event.currentTarget)
     const body = {}
     if (fields === applicationFields) {
-      for (const key of ['employment_type','salary_min','salary_max']) {
+      for (const key of ['employment_type','salary_min','salary_max','salary_currency','salary_period']) {
         const value = data.get(key) || null
         if (value !== (record[key] ?? null)) body[key] = value
       }

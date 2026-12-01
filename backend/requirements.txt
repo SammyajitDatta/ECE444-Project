@@ -11,6 +11,7 @@ urllib3
 certifi
 python-dotenv
 pypdf
+Pillow
 boto3
 pytest
 ruff

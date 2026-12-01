@@ -1,3 +1,6 @@
+import hashlib
+import json
+
 from sqlalchemy import (
     CheckConstraint,
     ForeignKeyConstraint,
@@ -112,4 +115,5 @@ class OutreachDraft(db.Model):
     body = db.Column(db.Text, nullable=False)
 
     def as_dict(self):
-        return {"recipient": self.recipient, "subject": self.subject, "body": self.body}
+        fields = {"recipient": self.recipient, "subject": self.subject, "body": self.body}
+        return {**fields, "revision": hashlib.sha256(json.dumps(fields).encode()).hexdigest()}

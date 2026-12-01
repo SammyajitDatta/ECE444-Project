@@ -18,6 +18,8 @@ Google sign-in uses `GOOGLE_CLIENT_ID`. Set the development site's origin in the
 
 ## Features
 
+Profile headshots use the same local or hosted bucket as documents. To support iPhone HEIC/HEIF uploads, install libheif with an HEVC decoder on the backend host. Put `heif-convert` or `heif-dec` on PATH, or set `HEIF_CONVERTER` to its full executable path. Existing databases can apply `backend/migrations/20261201_profile_headshot.sql`.
+
 - Register, sign in with a password or Google, refresh a JWT session, and sign out.
 - Maintain personal details, education, courses, work experience, projects, skill ratings, awards, and additional profile sections.
 - Upload, rename, and download PDFs. Attach resumes, cover letters, and transcripts when creating applications.

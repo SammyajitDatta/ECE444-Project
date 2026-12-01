@@ -59,7 +59,11 @@ class Section(ResumeFields):
 
 
 class ResumeDraft(ResumeFields):
-    layoutVersion: Literal[2, 3] | None = None
+    layoutVersion: Literal[2, 3, 4, 5] | None = None
+    generatedFor: Literal["academic", "engineering", "portrait", "unverified"] | None = None
+    showLocation: bool = False
+    includeHeadshot: bool = True
+    headshotKey: str | None = None
     title: Annotated[str, Field(min_length=1, max_length=180)]
     style: Literal["academic", "portrait", "engineering"]
     bars: bool

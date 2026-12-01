@@ -19,6 +19,8 @@ class User(TimestampMixin, db.Model):
     summary = db.Column(db.Text)
     phone = db.Column(db.String(40))
 
+    headshot_key = db.Column(db.Text)
+
     # Location
     city = db.Column(db.String(120))
     region = db.Column(db.String(120))

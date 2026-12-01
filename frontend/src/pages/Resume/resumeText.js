@@ -14,7 +14,8 @@ export const shortUrl = value => value.trim().replace(/^https?:\/\/(?:www\.)?/i,
 
 export function contactItems(draft) {
   if (draft.showContact === false) return []
-  return Object.entries(draft.contact).filter(([, value]) => value.trim()).map(([key, value]) => {
+  return Object.entries(draft.contact).filter(([key, value]) =>
+    value.trim() && (key.toLowerCase() !== 'location' || draft.showLocation === true)).map(([key, value]) => {
     const kind = key.toLowerCase()
     const label = {github:'GitHub', linkedin:'LinkedIn'}[kind] || key.charAt(0).toUpperCase() + key.slice(1)
     const href = kind === 'location' ? '' : linkTarget(value, kind)

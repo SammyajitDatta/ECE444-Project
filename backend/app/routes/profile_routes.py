@@ -1,7 +1,12 @@
+from io import BytesIO
+from uuid import uuid4
+
 from app import models
 from app.extensions import db
 from app.schemas import profile as schema
-from flask import Blueprint, g, jsonify, request
+from app.repos.storage_repository import get_storage_repository
+from app.services.headshot import MAX_UPLOAD, headshot_png
+from flask import Blueprint, current_app, g, jsonify, request, send_file
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from pydantic import ValidationError
 from sqlalchemy.dialects.postgresql import insert
@@ -180,6 +185,43 @@ def profile():
     return jsonify(
         schema.ProfileResponse.model_validate(g.user).model_dump(mode="json")
     )
+
+
+@profile_bp.route("/headshot", methods=["GET", "POST", "DELETE"])
+def profile_headshot():
+    storage = get_storage_repository()
+    old = g.user.headshot_key
+    if request.method in {"GET", "HEAD"}:
+        if not old or request.args.get("version", old) != old:
+            abort(404, "Headshot unavailable.")
+        try:
+            data = storage.read(old)
+        except FileNotFoundError:
+            abort(404, "Headshot unavailable.")
+        response = send_file(BytesIO(data), mimetype="image/png")
+        response.cache_control.no_store = True
+        return response
+
+    key = None
+    if request.method == "POST":
+        request.max_content_length = MAX_UPLOAD + 64 * 1024
+        data = headshot_png(request.files.get("file"))
+        key = f"headshots/{g.user.id}/{uuid4().hex}.png"
+        storage.save(key, data)
+    try:
+        g.user.headshot_key = key
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        if key:
+            storage.delete(key)
+        raise
+    if old:
+        try:
+            storage.delete(old)
+        except Exception:
+            current_app.logger.exception("Could not remove superseded headshot %s", old)
+    return jsonify(headshot_key=key)
 
 
 @profile_bp.route("/<section>", methods=["GET", "POST"])

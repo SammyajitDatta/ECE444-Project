@@ -89,7 +89,7 @@ def create_app() -> Flask:
                     "SELECT document_id, id FROM resumes WHERE document_id IS NOT NULL "
                     "ON CONFLICT (document_id) DO NOTHING"
                 )
-                for filename in ("20261201_job_posting_sections.sql", "20261201_interview_pending.sql", "20261201_interview_questions.sql", "20261201_application_research.sql", "20261201_outreach_drafts.sql"):
+                for filename in ("20261201_job_posting_sections.sql", "20261201_interview_pending.sql", "20261201_interview_questions.sql", "20261201_application_research.sql", "20261201_outreach_drafts.sql", "20261201_profile_headshot.sql"):
                     migration = env_path.parent / "migrations" / filename
                     connection.execute(text(migration.read_text(encoding="utf-8")))
 

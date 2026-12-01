@@ -2,12 +2,15 @@ import { skillGroups } from './draft.js'
 import { contactItems, educationBullets, resumeBodySize, entryTitle, richText } from './resumeText.js'
 import { PDFDocument, StandardFonts, PDFString, rgb, pushGraphicsState, popGraphicsState, setWordSpacing } from '../../vendor/pdf-lib/pdf-lib.esm.min.js'
 
-const W = 612, H = 792, margin = 34
+const W = 612, H = 792, margin = 36
 const black = rgb(0,0,0), white = rgb(1,1,1), navy = rgb(.14,.21,.29)
 const blue = rgb(.09,.29,.48), slate = rgb(.24,.30,.36), ink = rgb(.1,.13,.16)
 const railKinds = new Set(['skills','links','languages'])
 
-export async function renderPdf(draft, onPageCount) {
+export const renderPdf = (draft, onPageCount) => layoutResume(draft, onPageCount, false)
+export const measureResume = draft => layoutResume(draft, null, true)
+
+async function layoutResume(draft, onPageCount, measureOnly) {
   const doc = await PDFDocument.create()
   doc.setTitle(draft.title)
   const academic = draft.style === 'academic', portrait = draft.style === 'portrait'
@@ -32,7 +35,7 @@ export async function renderPdf(draft, onPageCount) {
   function page(n) {
     while (pages.length <= n) {
       const p = doc.addPage([W,H])
-      if (side) p.drawRectangle({x:0,y:0,width:railWidth,height:H,color:rgb(.93,.94,.95)})
+      if (side && !measureOnly) p.drawRectangle({x:0,y:0,width:railWidth,height:H,color:rgb(.93,.94,.95)})
       pages.push(p)
     }
     return pages[n]
@@ -109,6 +112,7 @@ export async function renderPdf(draft, onPageCount) {
     if (opts.keep && block.height <= H - 2*margin) room(c,block.height)
     for (const [index,row] of block.rows.entries()) {
       const p = room(c,block.leading)
+      if (measureOnly) { c.y -= block.leading; continue }
       const baseline = c.y - block.size
       const gaps = block.justify && !row.endOfParagraph && index < block.rows.length-1
         ? row.runs.reduce((n,run)=>n+(run.text.match(/ /g)?.length || 0),0) : 0
@@ -142,7 +146,7 @@ export async function renderPdf(draft, onPageCount) {
     paint(c, await layout(value,c.width,opts),opts)
   }
   const column = (x,width,y) => ({x,width,y,n:0})
-  const header = column(margin,W-margin*2,H-margin+5)
+  const header = column(margin,W-margin*2,H-margin)
   const photo = portrait && draft.photo
   const banner = portrait && Boolean(photo || draft.name.trim() || draft.headline.trim())
   if (banner && (side || photo)) {
@@ -153,8 +157,10 @@ export async function renderPdf(draft, onPageCount) {
   const headline = await layout(draft.headline,header.width,{size:bodySize,color:banner ? white : secondary})
   if (banner) {
     const height = Math.max(photo ? 95 : 72,H-header.y+name.height+headline.height+17)
-    page(0).drawRectangle({x:0,y:H-height,width:W,height,color:navy})
-    if (photo) page(0).drawImage(await doc.embedPng(photo),{x:48,y:H-(height+68)/2,width:68,height:68})
+    if (!measureOnly) {
+      page(0).drawRectangle({x:0,y:H-height,width:W,height,color:navy})
+      if (photo) page(0).drawImage(await doc.embedPng(photo),{x:48,y:H-(height+68)/2,width:68,height:68})
+    }
     header.bannerBottom = H-height
   }
   const align = portrait ? 'left' : 'center'
@@ -182,7 +188,7 @@ export async function renderPdf(draft, onPageCount) {
       {font:academic ? regular : bold,size:bodySize+2,color:accent})
     room(c, block.height+7+follow)
     paint(c,block)
-    page(c.n).drawLine({start:{x:c.x,y:c.y-1},end:{x:c.x+c.width,y:c.y-1},thickness:academic ? .55 : .9,color:accent})
+    if (!measureOnly) page(c.n).drawLine({start:{x:c.x,y:c.y-1},end:{x:c.x+c.width,y:c.y-1},thickness:academic ? .55 : .9,color:accent})
     c.y -= 7
   }
   if (side && contacts.length) {
@@ -190,6 +196,8 @@ export async function renderPdf(draft, onPageCount) {
     for (const item of contacts) { await paragraph(rail,item,{size:bodySize-1,keep:true}); rail.y -= 3 }
     rail.y -= 8
   }
+  const budget = {main:Math.max(0,main.y-margin), sidebar:side ? Math.max(0,rail.y-margin) : 0,
+    main_width:main.width, heading:(bodySize+2)*1.23+12, entries:{}}
   async function pair(c,left,right,opts) {
     const rightStyle = {size:bodySize,color:secondary,font:opts.font === italic ? italic : regular}
     const natural = await layout(right,c.width,rightStyle)
@@ -211,6 +219,12 @@ export async function renderPdf(draft, onPageCount) {
       await label(c,s.label)
       for (const group of s.groups) {
         const skills = group.skills.filter(skill=>skill.title.trim())
+        if (measureOnly) for (const skill of skills) {
+          const block = await layout(skill.title,c.width)
+          const height = portrait ? block.height+(draft.bars && skill.rating ? 8 : 0)
+            : block.rows.reduce((total,row)=>total+row.width/c.width*block.leading,0)
+          budget.entries['skills:'+skill.sourceId] = {header:Math.ceil(height),body:0,bullets:[]}
+        }
         if (portrait) {
           room(c,28)
           await paragraph(c,group.name,{font:bold})
@@ -219,7 +233,7 @@ export async function renderPdf(draft, onPageCount) {
             await paragraph(c,skill.title)
             if (draft.bars && skill.rating) {
               const p = room(c,8)
-              for (let i=0;i<5;i++) p.drawRectangle({x:c.x+i*18,y:c.y-5,width:15,height:3,color:i<skill.rating ? navy : rgb(.76,.78,.8)})
+              if (!measureOnly) for (let i=0;i<5;i++) p.drawRectangle({x:c.x+i*18,y:c.y-5,width:15,height:3,color:i<skill.rating ? navy : rgb(.76,.78,.8)})
               c.y -= 8
             }
           }
@@ -241,7 +255,13 @@ export async function renderPdf(draft, onPageCount) {
         details.push({bullet:true,block:await layout(text,body.width-15,{justify:true})})
       }
       if (s.kind === 'educations') {
-        for (const runs of educationBullets(e)) details.push({bullet:true,block:await layout(runs,body.width-15)})
+        for (const runs of educationBullets(e)) details.push({education:true,bullet:true,block:await layout(runs,body.width-15)})
+      }
+      if (measureOnly) budget.entries[s.kind+':'+e.sourceId] = {
+        header:Math.ceil(title.height+subtitle.height+7),
+        body:e.body.trim() ? Math.ceil(details[0].block.height) : 0,
+        bullets:details.filter(d=>d.bullet && !d.education).map(d=>Math.ceil(d.block.height+1)),
+        education_details:Math.ceil(details.reduce((total,d)=>total+(d.education ? d.block.height+1 : 0),0)),
       }
       const first = details[0]
       const follow = title.height+subtitle.height+(first ? (first.bullet && first.block.height < H-2*margin-title.height-subtitle.height-30 ? first.block.height : first.block.leading) : 0)
@@ -262,6 +282,8 @@ export async function renderPdf(draft, onPageCount) {
     c.y -= 5
   }
   page(0)
+  if (measureOnly) return {pages:pages.length,budget,
+    used:Math.max(0,top-main.y)+(side ? Math.max(0,top-rail.y) : 0)}
   onPageCount?.(doc.getPageCount())
   return new Blob([await doc.save()],{type:'application/pdf'})
 }

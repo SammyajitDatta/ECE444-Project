@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { NavLink, Navigate, useParams } from 'react-router'
 import { profileClient } from '../../api/profile.js'
+import ProfileHeadshot from './components/ProfileHeadshot.jsx'
 import EntryForm from './components/EntryForm.jsx'
 import AiDocumentImport from '../../components/AiDocumentImport.jsx'
 import { sections } from './sections.js'
@@ -23,7 +24,7 @@ function EntryDetails({ item, profile }) {
   </>
 }
 
-function SectionEditor({ section, profile, save, remove }) {
+function SectionEditor({ section, profile, save, remove, children }) {
   const [editing, setEditing] = useState(null)
   const [deleting, setDeleting] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -49,12 +50,13 @@ function SectionEditor({ section, profile, save, remove }) {
   const formOpen = basic || editing !== null
   return <section className="editor-card">
     <div className="section-heading"><h2>{label}</h2>{!formOpen && <button className="primary-action" onClick={() => edit({})}>+ Add {singular}</button>}</div>
+    {children}
     {message && <p className="success" role="status">{message}</p>}
     {error && <p className="auth-error" role="alert">{error}</p>}
     {formOpen ? <>
       {!basic && <h3>{editing.id ? 'Edit' : 'New'} {singular}</h3>}
       <EntryForm profile={profile} key={revision} section={section} original={basic ? profile : editing.id ? editing : null} onSave={submit} onCancel={basic ? null : () => edit(null)} />
-    </> : items.length ? <ul className="entry-list">{items.map(item => {
+    </> : items.length ? <ul className={section === 'skills' ? 'entry-list skill-list' : 'entry-list'}>{items.map(item => {
       const title = item[fields[0]] || item.url || 'Untitled ' + singular
       const detail = item[fields[1]]
       return <li key={item.id}><div><strong>{title}</strong>{typeof detail === 'string' && detail !== title && <small>{detail}</small>}<EntryDetails item={item} profile={profile} /></div>
@@ -119,7 +121,10 @@ export default function ProfilePage({ token, onUserChange, onExpired }) {
     <div className="profile-layout"><nav className="section-nav" aria-label="Profile sections">{Object.entries(sections).map(([key, { label }]) =>
       <NavLink key={key} end to={key === 'basics' ? '/profile' : '/profile/' + key}>{label}</NavLink>
     )}</nav>
-    {profile ? <SectionEditor key={section + importVersion} section={section} profile={profile} save={save} remove={remove} /> :
+    {profile ? <SectionEditor key={section + importVersion} section={section} profile={profile} save={save} remove={remove}>
+      {section === 'basics' && <ProfileHeadshot api={api} photoKey={profile.headshot_key}
+        onChange={headshot_key => setProfile(prev => ({ ...prev, headshot_key }))} />}
+    </SectionEditor> :
       error ? <div role="alert">{error} <button onClick={() => { setError(''); setAttempt(n => n + 1) }}>Try again</button></div> : <p role="status">Loading profile…</p>}
     </div></main>
 }

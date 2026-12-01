@@ -46,7 +46,7 @@ export function renderWord(draft) {
   const size = resumeBodySize(draft.style)*2
   const portrait = draft.style === 'portrait'
   const academic = draft.style === 'academic'
-  const font = academic ? 'Times New Roman' : 'Calibri'
+  const font = academic ? 'Times New Roman' : 'Arial'
   const accent = academic ? '000000' : portrait ? '243649' : '174A7A'
   const files = {}
   const rels = [{id:'styles', type:'styles', target:'styles.xml'}, {id:'lists', type:'numbering', target:'numbering.xml'}]

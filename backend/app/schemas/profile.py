@@ -235,6 +235,7 @@ class CustomSectionResponse(CustomSectionFields):
 
 
 class ProfileResponse(UserFields):
+    headshot_key: str | None = None
     id: int
     email: str
     skills: list[UserSkillResponse]

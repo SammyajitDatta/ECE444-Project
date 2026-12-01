@@ -35,7 +35,16 @@ def parse_job(document):
         """Extract the job details and categorize the employer's posting into five editable text sections.
         Read the entire supplied posting, including prose, bullets, tables and structured job data. Headings
         vary: use both the wording and the surrounding heading to decide where each passage belongs.
-        description: a short factual summary of the role, team and product. Retain stated salary period/currency.
+        description: a short factual summary of the role, team and product.
+        Look for the posting's base pay in the header and footer, Hiring Target Min/Max, salary tables,
+        compensation metadata and JobPosting.baseSalary (value, minValue, maxValue, unitText, currency).
+        Fill salary_min and salary_max with the stated numbers. For one fixed rate set both to that rate.
+        For "from" or "up to" fill only the stated bound. Record salary_period as hour for /Hr., hourly or
+        per hour, or year for /Yr., annual or per annum. Preserve the original rate without annualizing.
+        Record salary_currency as USD, CAD or EUR only when supported by the posting (including US$, C$ or €).
+        A bare $ is ambiguous. Leave an unknown or unsupported currency or period null. Do not substitute
+        contract duration, market estimates, equity, bonuses, or pay for another location or opening.
+        Never combine bounds from different pay bands. Preserve alternative bands in description when needed.
         responsibilities: work the hire will perform, deliverables, and everyday duties.
         requirements_text: mandatory qualifications, credentials, experience, eligibility, and stated prerequisites.
         Academic credentials belong here unless explicitly preferred. Preserve AND/OR alternatives and thresholds.
@@ -52,6 +61,10 @@ def parse_job(document):
         JobPosting,
         document,
     ).model_dump()
+    if document.get("type") == "input_text":
+        pay_text = document["text"].replace("**", "")
+        posting.update(hiring_target_range(pay_text))
+        complete_rate_units(posting, pay_text)
     for field in ("description", "responsibilities", "requirements_text", "preferred_qualifications", "benefits"):
         if posting.get(field):
             value = re.sub(r"(?m)^ {0,3}#{1,6}[ \t]+", "", posting[field])
@@ -69,6 +82,55 @@ def parse_job(document):
     ):
         abort(422, "The posting contains an invalid salary range.")
     return checked.model_dump(mode="json") | {"status": "pending"}
+
+
+# Some boards publish the two pay bounds as separate header fields outside the job description.
+_TARGET_RATE = re.compile(
+    r"\bHiring\s+Target\s+(Min|Max)\s*:?\s*(CAD|USD|EUR)\s*[$€]?\s*"
+    r"(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*/\s*(Yr|Year|Hr|Hour)\b", re.I,
+)
+
+
+def hiring_target_range(text):
+    rates = {}
+    for bound, currency, amount, period in _TARGET_RATE.findall(text):
+        key = "salary_" + bound.lower()
+        rate = (amount.replace(",", ""), currency.upper(), "year" if period.lower().startswith("y") else "hour")
+        if key in rates and rates[key] != rate:
+            return {}
+        rates[key] = rate
+    if len(rates) != 2 or rates["salary_min"][1:] != rates["salary_max"][1:]:
+        return {}
+    minimum, currency, period = rates["salary_min"]
+    return {"salary_min": minimum, "salary_max": rates["salary_max"][0],
+            "salary_currency": currency, "salary_period": period}
+
+
+_MONEY_RATE = re.compile(
+    r"(?<![\w$])(?:(USD|CAD|EUR)\s*[$€]?|(US\$|CA?\$|\$|€))\s*"
+    r"(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:/|per\s+)\s*(hour|hr|year|yr)\b", re.I,
+)
+
+
+def complete_rate_units(posting, text):
+    """Recover explicit units attached to an amount the model identified as salary."""
+    bounds = {float(posting[k]) for k in ("salary_min", "salary_max") if posting[k] is not None}
+    periods, currencies = set(), set()
+    symbols = {"US$": "USD", "C$": "CAD", "CA$": "CAD", "€": "EUR"}
+    for code, symbol, amount, unit in _MONEY_RATE.findall(text):
+        if float(amount.replace(",", "")) in bounds:
+            periods.add("hour" if unit.lower().startswith("h") else "year")
+            currency = code.upper() or symbols.get(symbol.upper())
+            if currency:
+                currencies.add(currency)
+    if len(periods) == 1 and len(currencies) <= 1:
+        period = periods.pop()
+        currency = next(iter(currencies), None)
+        if posting["salary_period"] in (None, period) and (
+            not currency or posting["salary_currency"] in (None, currency)
+        ):
+            posting["salary_period"] = period
+            posting["salary_currency"] = posting["salary_currency"] or currency
 
 
 def norm(value):
@@ -130,7 +192,7 @@ def import_profile(user, document):
     db.session.remove()
     plan = generate(
         "Compare the resume against every current profile section. Return only missing facts. Match existing entries by identity, including equivalent wording. Set existing_id to their supplied id, or null for basics and genuinely new entries. Supply identifying fields for new entries. Other unknown or unchanged fields are null. Add distinct achievement lines and courses. Use only existing owned IDs for award links. Do not infer precise dates or ratings. Return an empty list when nothing is missing.",
-        {"profile": before},
+        {"profile": {key: value for key, value in before.items() if key != "headshot_key"}},
         ProfileChanges,
         document,
     )
@@ -257,9 +319,19 @@ def draft_entry(kind, row, lines=()):
     }
 
 
-def build_resume(user, app_id=None, style="academic"):
+def build_resume(user, app_id=None, style="academic", budget=None):
     profile = snapshot(user)
-    context = {"profile": profile, "template": style}
+    # The header is managed by the builder. Send only evidence for the resume body.
+    evidence = {
+        kind: [{key: value for key, value in row.items()
+                if value and key not in {"location", "created_at", "updated_at", "user_id"}}
+               for row in profile[kind]]
+        for kind in SECTIONS if kind != "links" and profile.get(kind)
+    }
+    context = {"profile": evidence, "template": style,
+               "body_font_pt": 12 if style == "engineering" else 11}
+    if budget:
+        context["layout_points"] = budget.model_dump()
     title = "My resume"
     if app_id is not None:
         job = owned(app_id).job
@@ -271,19 +343,37 @@ def build_resume(user, app_id=None, style="academic"):
                     value if isinstance(value, (str, list, type(None))) else str(value)
                 )
         context["job"] = posting
+    if not evidence:
+        abort(422, "Add profile experience, education, projects or skills before generating.")
         title = f"{job.title} - {job.company_name_raw}"[:180]
     db.session.remove()
     selection = generate(
-        "Build a complete one-page resume from this profile in the chosen letter-size template. "
-        "If a job is supplied, prioritize evidence for its key qualifications. Otherwise choose "
-        "the strongest achievements for the candidate's career direction. Supply the entire "
-        "selection in display order. Use the available page for distinct, relevant accomplishments. "
-        "When several achievements support a role, include the strongest supporting bullets. "
-        "Retain important qualifications and education. Account for headings, dates, and wrapped "
-        "lines. Portrait has a narrow sidebar for skills, links and languages; the other formats "
-        "have one column. Choose existing line_ids and individual relevant course_ids. Selected "
-        "courses share one compact paragraph per school. Include descriptions only when they add "
-        "evidence beyond the selected bullets. Omit redundant or unrelated material.",
+        """Select evidence for a single-page resume. The frontend will compare layouts using your rankings.
+1. Identify the job's most important requirements. Without a job, target the career direction supported by the profile.
+2. Start with an empty body. Return only entries and details worth showing, including useful alternates just beyond
+   the likely fit. Omission is the cutoff: omit weak, generic or redundant material even if space remains.
+3. Score importance from 1 (useful extra) to 5 (indispensable evidence of a major requirement), across ALL sections.
+   Score each bullet separately. In covers, use short, consistent labels for the specific job requirements
+   evidenced by that item. Reuse the same label across items; use [] if none. On entries, tag only evidence
+   visible in the title, credential or skill itself. Put bullet-specific requirements on their bullets.
+   For example, a project titled "Lab monitor" might cover nothing by title; its FreeRTOS scheduling bullet
+   could score 5 and cover ["RTOS"] for a firmware job. Prefer demonstrated results over keyword lists.
+   Select relevant skills individually. Include descriptions only when they add distinct evidence.
+   For skills, prefer a few shared categories such as Languages, Frameworks, Databases or Tools.
+   Set skill_group to the same concise label for skills that belong together. Avoid creating a category per skill.
+   Use null for non-skills or when grouping a very short list adds no clarity.
+4. Budget in PDF points when layout_points is supplied. main and sidebar are available vertical space after the header.
+   Entry keys are section:id. Header costs are shared by bullets of that entry, heading costs shared by a section.
+   Bullet costs correspond to source lines in order. Courses and single-column skills can share a wrapped line.
+   Portrait puts skills and languages in a separate sidebar. Academic and Engineering use one column.
+5. Use only IDs from the indicated source entry. Return entries in intended display order; within work and education
+   put current and recent entries first. List strongest bullets and most relevant courses first.
+6. compact is optional: use null for a good original bullet. Otherwise lightly shorten it or use **bold** on one
+   meaningful term. Preserve attribution, action, scope, technologies and outcome. Never invent numbers or borrow
+   facts from the posting. The original remains available to the fitter.
+7. Default summary to null. Only for a specified job, optionally write one short original, factual summary if it
+   explains a useful connection across the selected evidence. It is a last-priority option for unused space.
+   Do not write contact information, locations, objectives or generic filler.""",
         context,
         ResumeSelection,
     )
@@ -302,19 +392,36 @@ def build_resume(user, app_id=None, style="academic"):
             }
         sections[kind]["entries"].append(entry)
 
-    if selection.include_summary and profile.get("summary"):
-        add("summary", draft_entry("summary", {"summary": profile["summary"]}))
+    priorities = {}
+    if app_id and selection.summary and selection.summary.casefold() != (profile.get("summary") or "").strip().casefold():
+        add("summary", draft_entry("summary", {"summary": selection.summary}))
     seen = set()
+    skill_labels = {}
     for pick in selection.entries:
         source = (pick.section, pick.source_id)
         if source in seen:
             abort(422, "The generated resume repeated an entry.")
         seen.add(source)
-        (row,) = selected_rows(profile[pick.section], [pick.source_id])
+        (row,) = selected_rows(evidence.get(pick.section, []), [pick.source_id])
         lines = [
-            r["content"] for r in selected_rows(row.get("lines", []), pick.line_ids)
+            r["content"] for r in selected_rows(row.get("lines", []), [b.line_id for b in pick.bullets])
         ]
         selected = draft_entry(pick.section, row, lines)
+        if pick.section == "skills" and pick.skill_group:
+            label = " ".join(pick.skill_group.split())
+            selected["subtitle"] = skill_labels.setdefault(label.casefold(), label)
+        selected["location"] = ""
+        ranking = {"importance": pick.importance, "covers": pick.covers, "bullets": {}}
+        for line, choice in zip(selected["lines"], pick.bullets):
+            compact = choice.compact
+            # Quantified claims cannot acquire new numbers during compression.
+            if compact and set(re.findall(r"\d+(?:[.,]\d+)*%?", compact)) - set(re.findall(r"\d+(?:[.,]\d+)*%?", line["text"])):
+                compact = None
+            ranking["bullets"][line["id"]] = {
+                "importance": choice.importance, "compact": compact, "source_id": choice.line_id,
+                "covers": choice.covers,
+            }
+        priorities[selected["id"]] = ranking
         courses = selected_rows(row.get("courses", []), pick.course_ids)
         if pick.section == "educations":
             selected["courses"] = [
@@ -323,12 +430,12 @@ def build_resume(user, app_id=None, style="academic"):
         if not pick.include_description:
             selected["body"] = ""
         add(pick.section, selected)
-    if not sections:
-        abort(422, "Add profile details before generating a resume.")
+    if not seen:
+        abort(422, "No relevant profile evidence was selected. Add details and try again.")
     contact = {
         "email": profile["email"],
         "phone": profile["phone"] or "",
-        "location": join(profile["city"], profile["region"], profile["country"]),
+        "location": "",
     }
     for label, key in [
         ("LinkedIn", "linkedin_url"),
@@ -346,7 +453,7 @@ def build_resume(user, app_id=None, style="academic"):
         headline=profile["headline"] or "",
         contact=contact,
         sections=list(sections.values()),
-    )
+    ), priorities
 
 
 def generate_resume(user, app_id):
@@ -367,7 +474,7 @@ def generate_resume(user, app_id):
 
     if existing := current_resume():
         return existing
-    draft = build_resume(user, app_id)
+    draft, _ = build_resume(user, app_id)
     if existing := current_resume(lock=True):
         return existing
     row = Resume(

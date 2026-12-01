@@ -1,3 +1,5 @@
+import json
+
 from app.extensions import db
 from app.models import JobApplication
 
@@ -92,3 +94,31 @@ def test_uncited_and_superseded_research(api, monkeypatch):
     monkeypatch.setattr(repository, "research", change_role)
     assert client.post(topic, json=target).status_code == 409
     assert not client.get(path).json["research"]
+
+
+def test_research_verifies_saved_employer_and_refreshes_old_reports(api, monkeypatch):
+    client, repository, _ = api
+    target = {"company": "Jitto", "position": "Software Engineer"}
+    context = {**target, "source_url": "https://getjitto.com/jobs/engineer", "location": "Toronto"}
+    created = client.post("/api/applications", data=context).json
+    path = f"/api/applications/{created['id']}"
+    with client.application.app_context():
+        app = db.session.get(JobApplication, created["id"])
+        app.research = {"company": {"result": {**target, "text": "Legacy answer", "citations": []}}}
+        db.session.commit()
+    assert client.get(path).json["research"]["company"]["outdated"]
+
+    def ambiguous(payload):
+        assert json.loads(payload["input"]) == context
+        assert "Silently discard other employers" in payload["instructions"]
+        return {"status": "completed", "output": [
+            {"type": "web_search_call", "status": "completed"},
+            {"content": [{"type": "output_text", "text": "EMPLOYER_UNVERIFIED"}]},
+        ]}
+
+    monkeypatch.setattr(repository, "_respond", ambiguous)
+    for topic in ["company", "questions", "culture"]:
+        response = client.post(path + "/research/" + topic, json=target)
+        assert response.status_code == 422
+        assert "verify this employer" in response.json["error"]
+    assert client.get(path).json["research"]["company"]["result"]["text"] == "Legacy answer"

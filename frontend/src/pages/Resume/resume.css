@@ -16,7 +16,7 @@
 #root:has(.resume-editor)>.app-header{flex:none}
 .resume-editor{display:flex;flex:1;min-height:0;flex-direction:column;background:var(--color-surface);color:var(--color-text)}
 .resume-toolbar{flex:none;border-bottom:1px solid var(--color-border)}
-.resume-jumps{display:flex;gap:.35rem;overflow-x:auto;padding:.35rem .8rem}
+.resume-jumps{display:flex;flex-wrap:wrap;gap:.35rem;padding:.35rem .8rem}
 .resume-jumps button{white-space:nowrap;font-size:.83rem}
 .resume-bar{padding:.6rem .85rem;border-bottom:1px solid var(--color-border)}
 .resume-bar small{display:block}
@@ -92,7 +92,13 @@
 .resume-controls .skill-row input:not([type=number]),.resume-editor .skill-row button{padding:.3rem .45rem}
 .skill-hint{color:var(--color-text-muted)}
 .resume-controls{min-height:0}
-@media(min-width:761px){.resume-workspace{grid-template-rows:minmax(0,1fr)}}
+@media(min-width:761px){
+.resume-workspace{grid-template-areas:"toolbar preview" "controls preview";grid-template-rows:auto minmax(0,1fr)}
+.resume-toolbar{grid-area:toolbar;min-width:0}
+.resume-controls{grid-area:controls}
+.resume-proof{grid-area:preview}
+}
+@media(max-width:760px){.resume-toolbar{order:-2}}
 
 .resume-job { display:flex; flex-wrap:wrap; gap:.5rem 1rem; padding:.4rem .9rem; font-size:.9rem; }
 .resume-job a,.attachment-actions a { color:var(--color-primary); }

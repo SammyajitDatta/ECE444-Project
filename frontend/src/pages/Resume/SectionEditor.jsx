@@ -76,7 +76,7 @@ function Courses({selected = [], options, onChange}) {
   </div>
 }
 
-export default function SectionEditor({s,index,total,profile,change,reorder,remove,initialOpen}) {
+export default function SectionEditor({s,proficiency,index,total,profile,change,reorder,remove,initialOpen}) {
   const [expanded,setExpanded]=useState(initialOpen)
   const [picker,setPicker]=useState(initialOpen && s.kind!=='summary')
   const [search,setSearch]=useState('')
@@ -111,7 +111,7 @@ export default function SectionEditor({s,index,total,profile,change,reorder,remo
     <div className="resume-section-body"><div className="resume-inline"><Order index={index} count={total} onMove={reorder} name={s.label}/>
       <button className="remove-action" onClick={remove}>Remove section</button></div>
       <Field label="Section heading" value={s.label} change={label=>change({label})}/>
-      {s.kind==='skills' ? <SkillGroups section={s} profile={profile} change={change}/> : <>
+      {s.kind==='skills' ? <SkillGroups proficiency={proficiency} section={s} profile={profile} change={change}/> : <>
       {s.kind!=='summary' && <div className="resume-inline"><button onClick={()=>setPicker(!picker)} aria-expanded={picker}>Choose from profile</button><button onClick={()=>add({})}>+ Blank entry</button></div>}
       {picker && <div className="resume-picker" ref={grid}><input aria-label={'Search '+s.label} placeholder="Search your profile" value={search} onChange={e=>setSearch(e.target.value)}/>
         {!matches.length && <small>{items.length ? 'No matching profile entries.' : 'No profile entries yet. Add a blank entry to start.'}</small>}
@@ -125,6 +125,7 @@ export default function SectionEditor({s,index,total,profile,change,reorder,remo
         <summary>{e.title || e.subtitle || (s.kind==='summary' ? 'Profile summary':'Edit entry')}{s.kind==='experiences' && e.subtitle && <small className="company-caption">{e.subtitle}</small>}</summary>
         {s.kind!=='summary' && <div className="resume-inline"><Order index={i} count={s.entries.length} name={e.title || 'entry'} onMove={d=>change({entries:move(s.entries,i,d)})}/><button className="remove-action" onClick={()=>change({entries:s.entries.filter(v=>v.id!==e.id)})}>Remove entry</button></div>}
         <div className="resume-fields">{Object.entries(fields).map(([k,label])=><Field key={k} label={label} value={e[k]} multiline={k==='body'} change={v=>patchEntry(e.id,{[k]:v})}/>)}</div>
+        {s.kind==='summary' && profile.summary && <button type="button" onClick={()=>patchEntry(e.id,{body:profile.summary})}>Use profile summary</button>}
 
         {!['skills','languages','summary'].includes(s.kind) && <Lines profileLines={profileLineTexts(s.kind, items.find(item=>item.id===e.sourceId))} lines={e.lines} onChange={lines=>patchEntry(e.id,{lines})}/>}
         {s.kind==='educations' && <Courses selected={e.courses}

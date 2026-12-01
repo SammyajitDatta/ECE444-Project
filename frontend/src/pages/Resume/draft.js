@@ -59,12 +59,10 @@ export function entry(kind, item = {}) {
 }
 
 export function newDraft(p) {
-  const summary = section('summary')
-  summary.entries.push(entry('summary', { summary: p.summary }))
   return { title: 'My resume', style: 'academic', bars: true, showContact: true, photo: '', name: [p.first_name,p.last_name].filter(Boolean).join(' '),
-    headline: p.headline || '', contact: { email: p.email || '', phone: p.phone || '', location: join(p.city,p.region,p.country),
+    headline: p.headline || '', contact: { email: p.email || '', phone: p.phone || '', location: '',
       LinkedIn: p.linkedin_url || '', GitHub: p.github_url || '', portfolio: p.portfolio_url || '', website: p.website_url || '' },
-    sections: [summary] }
+    sections: [] }
 }
 
 export function fieldsFor(kind) {

@@ -19,7 +19,14 @@ export default function JobFields({ job, status, onStatus, busy, api, version = 
     <label>Applied on<input type="datetime-local" name="applied_at" disabled={status==='pending'} defaultValue={dateValue('applied_at')}/></label>
     <label>Follow up<input type="datetime-local" name="follow_up_at" defaultValue={dateValue('follow_up_at')}/></label>
     <div className="wide salary-range">{['min','max'].map(bound => <label key={bound}>{bound === 'min' ? 'Minimum salary' : 'Maximum salary'}
-      <input type="number" min="0" max="9999999999.99" step=".01" name={'salary_' + bound} defaultValue={job['salary_' + bound] ?? ''}/></label>)}</div>
+      <input type="number" min="0" max="9999999999.99" step=".01" name={'salary_' + bound} defaultValue={job['salary_' + bound] ?? ''}/></label>)}
+      <label>Currency<select name="salary_currency" defaultValue={job.salary_currency ?? ''}>
+        <option value="">Unspecified</option>{['USD', 'CAD', 'EUR'].map(code => <option key={code}>{code}</option>)}
+      </select></label>
+      <label>Pay period<select name="salary_period" defaultValue={job.salary_period ?? ''}>
+        <option value="">Unspecified</option><option value="hour">Per hour</option><option value="year">Per year</option>
+      </select></label>
+    </div>
     {postingSections.map(([key,title]) => <label className="wide" key={key}>{title}
       <textarea name={key} rows={Math.min(10, Math.max(3, (job[key] || '').split('\n').length))} defaultValue={job[key] || ''}/>
     </label>)}

@@ -28,6 +28,55 @@ def posting(**fields):
     return dict.fromkeys(JobPosting.model_fields) | fields
 
 
+def test_import_and_edit_salary(api, monkeypatch):
+    client, adapter, _ = api
+    monkeypatch.setattr(adapter, "generate", lambda *args: json.dumps(posting(company="AMD", position="Engineer")))
+    parsed = upload(client, "/api/ai/job", "job.html", (
+        b"<p><strong>Hiring Target Min:</strong> CAD $89,600.00/Yr.</p>"
+        b"<p><strong>Hiring Target Max:</strong> CAD $134,400.00/Yr.</p>"
+    )).json
+    saved = client.post("/api/applications", data={k: v for k, v in parsed.items() if v is not None})
+    assert saved.status_code == 201
+    path = f"/api/applications/{saved.json['id']}"
+    job = client.get(path).json
+    assert (job["salary_min"], job["salary_max"], job["salary_currency"], job["salary_period"]) == (
+        "89600.00", "134400.00", "CAD", "year"
+    )
+    for key, value in [("salary_currency", "AUD"), ("salary_period", "month")]:
+        assert client.patch(path, json={key: value}).status_code == 400
+    hourly = {"salary_min": "20.00", "salary_max": "20.00", "salary_currency": "EUR", "salary_period": "hour"}
+    assert client.patch(path, json=hourly).status_code == 200
+    edited = client.get(path).json
+    assert {key: edited[key] for key in hourly} == hourly
+    assert client.patch(path, json={"salary_currency": None}).json["salary_currency"] is None
+
+
+def test_amd_feed_matches_requisition(monkeypatch):
+    from app.services import public_posting
+
+    link = "https://careers.amd.com/careers-home/jobs/97922"
+    feed = {"job": {"data": {"req_id": "2026-97922", "custom_fields": {"hourly_pay": "USD $20/Hr."}}}}
+
+    def page(url, accept, types):
+        if url == link:
+            return "<p>Software Engineer</p>", link
+        assert url == "https://careers.amd.com/api/jobs/97922?lang=en-us"
+        return json.dumps(feed), url
+
+    monkeypatch.setattr(public_posting, "fetch_page", page)
+    assert "USD $20/Hr." in public_posting.fetch_posting(link)[0]["text"]
+    feed["job"]["data"]["req_id"] = "97923"
+    assert public_posting.fetch_posting(link)[0]["text"] == "Software Engineer"
+
+
+def test_fixed_hourly_rate_recovers_units(api, monkeypatch):
+    client, adapter, _ = api
+    monkeypatch.setattr(adapter, "generate", lambda *args: json.dumps(posting(salary_min=20, salary_max=20)))
+    for rate, currency in [("US$20.00/hr", "USD"), ("€20 per hour", "EUR"), ("$20/hour", None)]:
+        parsed = upload(client, "/api/ai/job", "job.txt", f"Base pay: {rate}".encode()).json
+        assert (parsed["salary_currency"], parsed["salary_period"]) == (currency, "hour")
+
+
 def pdf():
     stream = io.BytesIO()
     writer = PdfWriter()
@@ -105,17 +154,20 @@ def test_complete_workflows(api, monkeypatch):
     experience = imported.json["profile"]["experiences"][0]
 
     def select(instructions, context, contract, document):
+        assert "email" not in context["profile"] and "summary" not in context["profile"]
         assert context["job"]["title"] == "Engineer"
         assert context["job"]["responsibilities"] == "- Design APIs\n- Test them"
         assert "required_skills" not in context["job"]
         return json.dumps(
             {
-                "include_summary": False,
+                "summary": None,
                 "entries": [
                     {
                         "section": "experiences",
                         "source_id": experience["id"],
-                        "line_ids": [experience["lines"][0]["id"]],
+                        "bullets": [{"line_id": experience["lines"][0]["id"], "importance": 5,
+                                     "compact": "Built 40 APIs", "covers": ["API development"]}],
+                        "importance": 5,
                         "course_ids": [],
                         "include_description": True,
                     }
@@ -128,6 +180,10 @@ def test_complete_workflows(api, monkeypatch):
         "/api/ai/resume", json={"application_id": job.json["id"], "style": "portrait"}
     )
     assert preview.status_code == 200
+    generated = preview.json["draft"]["sections"][0]["entries"][0]
+    option = preview.json["priorities"][generated["id"]]["bullets"][generated["lines"][0]["id"]]
+    assert option["compact"] is None and option["covers"] == ["API development"]
+    assert preview.json["draft"]["contact"]["location"] == ""
     assert client.get("/api/resumes").json == []
     saved = client.post(f"/api/applications/{job.json['id']}/generate-resume")
     assert saved.status_code == 201
@@ -153,8 +209,8 @@ def test_resume_keeps_individual_course_selections_after_save(api, monkeypatch):
         "institution": "Toronto", "courses": [{"name": "Algorithms"}, {"name": "Computer Networks"}],
     }).json
     course = next(c for c in school["courses"] if c["name"] == "Computer Networks")
-    selection = {"include_summary": False, "entries": [{
-        "section": "educations", "source_id": school["id"], "line_ids": [],
+    selection = {"summary": None, "entries": [{
+        "section": "educations", "source_id": school["id"], "bullets": [], "importance": 4,
         "course_ids": [course["id"]], "include_description": False,
     }]}
     monkeypatch.setattr(adapter, "generate", lambda *args: json.dumps(selection))

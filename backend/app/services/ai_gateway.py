@@ -15,16 +15,20 @@ class PostingHTML(HTMLParser):
         self.hidden = None
 
     def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
         if (
             tag == "script"
             and not self.hidden
-            and dict(attrs).get("type") == "application/ld+json"
+            and (attributes.get("type") or "").lower().split(";")[0].strip() == "application/ld+json"
         ):
             return
         if not self.hidden and tag in {"script", "style", "template", "noscript"}:
             self.hidden = tag
         if self.hidden:
             return
+        prop = attributes.get("itemprop")
+        if prop in {"baseSalary", "salaryCurrency", "currency", "minValue", "maxValue", "unitText", "value"}:
+            self.parts.append(f"\n{prop}: {attributes.get('content') or attributes.get('value') or ''} ")
         if tag in {"br", "p", "div", "section", "article", "tr"}:
             self.parts.append("\n")
         elif tag == "li":

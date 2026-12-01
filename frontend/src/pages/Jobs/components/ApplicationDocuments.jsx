@@ -85,7 +85,7 @@ export default function ApplicationDocuments({ documents = [], draftId, applicat
       return <div className="attachment-slot" key={kind}><strong>{title}</strong>
         {doc ? <button type="button" className="attachment-name" title={name} onClick={() => download(doc)}>{name}</button> : name && <small>{name}</small>}
         {selected[kind] && <input type="hidden" name={kind+'_document_id'} value={selected[kind].id}/>}
-        <div className="attachment-actions"><label hidden={!!name} className="attachment-picker">
+        <div className="attachment-actions"><label hidden={!!name} className="file-action">
           <input ref={el=>{inputs.current[kind]=el}} type="file" name={kind} disabled={disabled || !!doc || !!builder} aria-label={'Upload '+title}
             accept=".pdf,application/pdf" onChange={e=>setFiles(old=>({...old,[kind]:e.target.files[0]?.name}))}/>
           ↑ Upload PDF</label>

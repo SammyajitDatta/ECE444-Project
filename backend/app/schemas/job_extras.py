@@ -19,6 +19,8 @@ Status = Literal[
 ]
 
 Salary = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=2)]
+SalaryCurrency = Literal["USD", "CAD", "EUR"]
+SalaryPeriod = Literal["hour", "year"]
 
 
 class JobExtras(BaseModel):
@@ -26,6 +28,8 @@ class JobExtras(BaseModel):
     employment_type: Annotated[str, Field(max_length=60)] | None = None
     salary_min: Salary | None = None
     salary_max: Salary | None = None
+    salary_currency: SalaryCurrency | None = None
+    salary_period: SalaryPeriod | None = None
     responsibilities: str | None = None
     requirements_text: str | None = None
     preferred_qualifications: str | None = None
