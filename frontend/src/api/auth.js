@@ -15,8 +15,8 @@ export function getAuthConfig() {
   return request(authPath + 'config')
 }
 
-export function signInWithGoogle(idToken) {
-  return request(authPath + 'google', { method: 'POST', body: { id_token: idToken } })
+export function signInWithGoogle(idToken, password) {
+  return request(authPath + 'google', { method: 'POST', body: { id_token: idToken, password } })
 }
 
 function csrfHeaders() {

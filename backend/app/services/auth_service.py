@@ -5,7 +5,11 @@ import secrets
 import uuid
 from datetime import UTC, datetime
 
-from app.adapters.google_adapter import GoogleAdapter, GoogleTokenError
+from app.adapters.google_adapter import (
+    GoogleAdapter,
+    GoogleTokenError,
+    GoogleUnavailableError,
+)
 from app.adapters.password_adapter import PasswordAdapter
 from app.extensions import db, jwt
 from app.models import AuthIdentity, AuthSession, User
@@ -109,13 +113,17 @@ class AuthService:
             raise AuthError("Invalid email or password")
         return self._new_login(user, user_agent=user_agent, ip_address=ip_address)
 
-    def login_google(self, google_id_token, *, user_agent=None, ip_address=None):
+    def login_google(
+        self, id_token, *, password=None, user_agent=None, ip_address=None
+    ):
         if self.google is None:
             raise AuthError("Google sign-in is not configured", 503)
         try:
-            google = self.google.verify_id_token(google_id_token)
+            google = self.google.verify_id_token(id_token)
+        except GoogleUnavailableError as exc:
+            raise AuthError(str(exc), 503) from exc
         except GoogleTokenError as exc:
-            raise AuthError("Google authentication failed") from exc
+            raise AuthError(str(exc)) from exc
         context = {"user_agent": user_agent, "ip_address": ip_address}
         identity = self.auth.get_identity("google", google.subject)
         if identity:
@@ -123,16 +131,29 @@ class AuthService:
                 raise AuthError("Account is disabled", 403)
             return self._new_login(identity.user, **context)
         email = self._email(google.email)
-        if self.users.get_by_email(email):
-            raise AuthError("Account exists; sign in and link Google separately", 409)
-        user = self.users.add(
-            User(
-                email=email,
-                first_name=google.first_name,
-                last_name=google.last_name,
-                email_verified_at=_utcnow(),
+        user = self.users.get_by_email(email)
+        if user:
+            if not user.is_active:
+                raise AuthError("Account is disabled", 403)
+            existing = self.auth.get_password_identity(user.id)
+            if not existing:
+                raise AuthError("Use the original Google account for this email.", 403)
+            if password is None:
+                raise AuthError(
+                    "Enter your ApplyPilot password to link this Google account.", 409
+                )
+            if not self.passwords.verify(existing.password_hash, password):
+                raise AuthError("Incorrect ApplyPilot password.")
+            user.email_verified_at = _utcnow()
+        else:
+            user = self.users.add(
+                User(
+                    email=email,
+                    first_name=google.first_name,
+                    last_name=google.last_name,
+                    email_verified_at=_utcnow(),
+                )
             )
-        )
         try:
             db.session.flush()
             self.auth.add_identity(

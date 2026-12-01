@@ -28,7 +28,13 @@ def create_app() -> Flask:
         JWT_COOKIE_SAMESITE="Lax",
         JWT_COOKIE_CSRF_PROTECT=True,
         JWT_REFRESH_COOKIE_PATH="/api/auth",
-        GOOGLE_CLIENT_ID=os.getenv("GOOGLE_CLIENT_ID"),
+        GOOGLE_CLIENT_ID=os.getenv("GOOGLE_CLIENT_ID", "").strip(),
+        FRONTEND_URL=os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/"),
+        SMTP_HOST=os.getenv("SMTP_HOST"),
+        SMTP_PORT=int(os.getenv("SMTP_PORT") or 587),
+        SMTP_USERNAME=os.getenv("SMTP_USERNAME"),
+        SMTP_PASSWORD=os.getenv("SMTP_PASSWORD"),
+        SMTP_FROM=os.getenv("SMTP_FROM") or os.getenv("SMTP_USERNAME"),
     )
     frontend_origin = os.getenv("FRONTEND_URL", "http://localhost:5173")
     CORS(

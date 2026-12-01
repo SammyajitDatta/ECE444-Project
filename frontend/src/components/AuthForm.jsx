@@ -12,6 +12,7 @@ export default function AuthForm({
   children,
   footer,
 }) {
+  const [linkCredential, setLinkCredential] = useState(null)
   const activeRequest = useRef(false)
   const [pending, setPending] = useState(null)
   const [error, setError] = useState('')
@@ -35,11 +36,19 @@ export default function AuthForm({
   function handleSubmit(event) {
     event.preventDefault()
     const fields = new FormData(event.currentTarget)
+    if (linkCredential) return authenticate('google', () => signInWithGoogle(linkCredential, fields.get('linkPassword')))
     return authenticate('password', () => onSubmit(fields))
   }
 
   function handleGoogleCredential(credential) {
-    return authenticate('google', () => signInWithGoogle(credential))
+    return authenticate('google', async () => {
+      try {
+        return await signInWithGoogle(credential)
+      } catch (err) {
+        if (err.status === 409) setLinkCredential(credential)
+        throw err
+      }
+    })
   }
 
   return (
@@ -48,16 +57,20 @@ export default function AuthForm({
         <p className="auth-brand">ApplyPilot</p>
         <h1 id="auth-title">{title}</h1>
         <form className="auth-form" onSubmit={handleSubmit} aria-busy={pending === 'password'}>
-          {children}
+          {linkCredential ? <div className="auth-field">
+            <label htmlFor="linkPassword">Existing ApplyPilot password</label>
+            <input id="linkPassword" name="linkPassword" type="password" autoComplete="current-password" required />
+            <button type="button" disabled={Boolean(pending)} onClick={() => { setLinkCredential(null); setError('') }}>Cancel</button>
+          </div> : children}
           <button className="auth-button" type="submit" disabled={Boolean(pending)}>
-            {pending === 'password' ? pendingLabel : submitLabel}
+            {linkCredential ? 'Link Google and sign in' : pending === 'password' ? pendingLabel : submitLabel}
           </button>
         </form>
-        <GoogleSignIn
+        {!linkCredential && <GoogleSignIn
           text={googleButtonText}
           onCredential={handleGoogleCredential}
           disabled={Boolean(pending)}
-        />
+        />}
         {pending === 'google' && <p className="auth-feedback" role="status">Signing in with Google.</p>}
         {error && <p className="auth-error auth-feedback" role="alert">{error}</p>}
         <p className="auth-footer">{footer}</p>

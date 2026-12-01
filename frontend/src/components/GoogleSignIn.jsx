@@ -39,7 +39,7 @@ async function initializeGoogleIdentity() {
   identity.initialize({
     client_id: clientId,
     callback: ({ credential, state }) => {
-      if (credential && activeButton?.id === state) {
+      if (credential && activeButton && (!state || activeButton.id === state)) {
         activeButton.receive(credential)
       }
     },

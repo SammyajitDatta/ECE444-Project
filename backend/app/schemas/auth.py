@@ -24,9 +24,19 @@ class LoginRequest(BaseModel):
         return value
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=1, max_length=256)
+    password: str = Field(min_length=12, max_length=1024)
+
+
 class GoogleLoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id_token: str = Field(min_length=1)
+    password: str | None = Field(default=None, min_length=1, max_length=1024)
 
 
 class AuthUser(BaseModel):

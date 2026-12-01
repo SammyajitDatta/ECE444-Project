@@ -1,6 +1,7 @@
 import { Routes, Route, Navigate, useLocation } from 'react-router'
 import { ApplicationBoard, ApplicationDetail } from './pages/Jobs/Applications.jsx'
 import TrackingPage from './pages/Tracking/TrackingPage.jsx'
+import PasswordRecovery from './components/PasswordRecovery.jsx'
 import Navbar from './components/Navbar.jsx'
 import ProfilePage from './pages/Profile/ProfilePage.jsx'
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
@@ -51,6 +52,10 @@ function App() {
         ) : <p role="status">Loading…</p>}
       </main>
     )
+  }
+
+  if (location.pathname === '/reset-password' || location.pathname === '/forgot-password') {
+    return <PasswordRecovery key={location.pathname} reset={location.pathname === '/reset-password'} onReset={endSession} />
   }
 
   if (!session) return (
