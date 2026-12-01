@@ -21,9 +21,12 @@ class Entry(ResumeFields):
     dates: str
     location: str
     url: str
+    repositoryUrl: str = ""
     body: str
     rating: Annotated[int, Field(ge=1, le=5)] | Literal[""]
     lines: list[Bullet]
+    courses: list[str] = Field(default_factory=list)
+    gpa: str | None = None
 
 
 class SkillGroup(ResumeFields):
@@ -56,6 +59,7 @@ class Section(ResumeFields):
 
 
 class ResumeDraft(ResumeFields):
+    layoutVersion: Literal[2, 3] | None = None
     title: Annotated[str, Field(min_length=1, max_length=180)]
     style: Literal["academic", "portrait", "engineering"]
     bars: bool

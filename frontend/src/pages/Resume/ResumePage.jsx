@@ -1,7 +1,7 @@
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { authenticatedClient } from '../../api/profile.js'
-import { entry, kinds, move, newDraft, reveal, section, styles, uid } from './draft.js'
+import { entry, kinds, move, newDraft, reveal, section, styles, uid, upgradeCourses } from './draft.js'
 import { renderWord } from './renderWord.js'
 import { renderPdf } from './renderPdf.js'
 import SectionEditor, { Field } from './SectionEditor.jsx'
@@ -88,7 +88,8 @@ function Editor({initial,id,initialRevision,api,profile,application,canAttach,on
         status((word ? 'Word document' : 'PDF') + ' downloaded' + (dirty ? ' · Unsaved changes' : ''))
         return
       }
-      const result=await api('/resumes/'+id,'PUT',{draft,revision,application_id:applicationId || null})
+      // A new layout also needs a fresh PDF when the stored draft content is identical.
+      const result=await api('/resumes/'+id,'PUT',{draft:{...draft,layoutVersion:3},revision,application_id:applicationId || null})
       setRevision(result.revision);setSaved(draft);setPreviewDraft(draft)
       if(action!=='save'){
         const blob=await renderPdf(draft)
@@ -205,7 +206,7 @@ function ResumeLoader({api,resumeId,rawId}) {
           navigate('/applications/'+application.id,{replace:true});return
         }
       }
-      const initial=isNew ? newDraft(profile) : record.draft
+      const initial=isNew ? newDraft(profile) : upgradeCourses(record.draft, profile)
       if(isNew && application){
         initial.title=(application.position+' - '+application.company).slice(0,180)
         const id=uid()

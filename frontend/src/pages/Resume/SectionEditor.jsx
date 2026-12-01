@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { entry, fieldsFor, line, move, profileLineTexts, reveal, skillGroups } from './draft.js'
+import { entry, fieldsFor, line, move, profileCourses, profileLineTexts, reveal, skillGroups } from './draft.js'
 
 import SkillGroups from './SkillGroups.jsx'
 
@@ -20,7 +20,7 @@ function markdown(event,change) {
 }
 
 export function Field({label,value,change,multiline=false}) {
-  const props={value,placeholder,onChange:e=>change(e.target.value),onKeyDown:e=>markdown(e,change)}
+  const props={value:value ?? '',placeholder,onChange:e=>change(e.target.value),onKeyDown:e=>markdown(e,change)}
   return <label className={'resume-field'+(multiline?' full':'')}><span>{label}</span>
     {multiline?<textarea rows={3} {...props}/>:<input {...props}/>}</label>
 }
@@ -50,6 +50,29 @@ function Lines({lines,onChange,profileLines}) {
       if(text) onChange([...lines,line(text)])
     }}><option value="">Add a line from profile…</option>{available.map((text,i)=><option key={i} value={text}>{text}</option>)}</select>}
     <div className="resume-inline"><input aria-label="New bullet" placeholder="Add a bullet and press Enter" value={adding} onChange={e=>setAdding(e.target.value)} onKeyDown={e=>{if(e.key==='Enter') add();else markdown(e,setAdding)}}/><button onClick={add} disabled={!adding.trim()}>Add</button></div>
+  </div>
+}
+
+function Courses({selected = [], options, onChange}) {
+  const [query, setQuery] = useState('')
+  const name = query.trim()
+  const key = value => value.trim().toLowerCase()
+  const used = new Set(selected.map(key))
+  const available = [...new Set(options)].filter(value => !used.has(key(value)) && key(value).includes(key(name)))
+  function add(value) {
+    if (!value || used.has(key(value))) return
+    onChange([...selected, value])
+    setQuery('')
+  }
+  return <div className="resume-lines"><strong>Relevant coursework</strong>
+    {selected.length > 0 && <div className="skill-options">{selected.map((value, i) =>
+      <button key={i} type="button" aria-label={'Remove course '+value} onClick={()=>onChange(selected.filter((_, j)=>j!==i))}>{value} ×</button>
+    )}</div>}
+    <div className="resume-inline"><input aria-label="Find or add a course" placeholder="Find a profile course or type a course name"
+      value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();add(name)}}}/>
+      <button type="button" disabled={!name || used.has(key(name))} onClick={()=>add(name)}>Add course</button></div>
+    {available.length > 0 && <select aria-label="Add course from profile" value="" onChange={e=>add(e.target.value)}>
+      <option value="">Choose a profile course…</option>{available.map(value=><option key={value}>{value}</option>)}</select>}
   </div>
 }
 
@@ -104,6 +127,9 @@ export default function SectionEditor({s,index,total,profile,change,reorder,remo
         <div className="resume-fields">{Object.entries(fields).map(([k,label])=><Field key={k} label={label} value={e[k]} multiline={k==='body'} change={v=>patchEntry(e.id,{[k]:v})}/>)}</div>
 
         {!['skills','languages','summary'].includes(s.kind) && <Lines profileLines={profileLineTexts(s.kind, items.find(item=>item.id===e.sourceId))} lines={e.lines} onChange={lines=>patchEntry(e.id,{lines})}/>}
+        {s.kind==='educations' && <Courses selected={e.courses}
+          options={e.sourceId ? profileCourses(items.find(item=>item.id===e.sourceId)) : items.flatMap(profileCourses)}
+          onChange={courses=>patchEntry(e.id,{courses})}/>}
 
       </details>)}</>}
     </div></details>

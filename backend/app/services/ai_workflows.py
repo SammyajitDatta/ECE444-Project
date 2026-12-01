@@ -1,4 +1,5 @@
 import re
+from datetime import date
 from uuid import uuid4
 
 from app.extensions import db
@@ -219,7 +220,7 @@ def draft_entry(kind, row, lines=()):
         "publications": join(
             ", ".join(row.get("authors", [])), first("publisher", "journal_or_venue")
         ),
-        "competitions": join(row.get("organizer"), row.get("placement")),
+        "competitions": join(row.get("placement"), row.get("organizer"), row.get("team_name"), row.get("role")),
         "extracurriculars": join(row.get("role"), row.get("organization")),
     }
     dates = [
@@ -240,9 +241,14 @@ def draft_entry(kind, row, lines=()):
         "sourceId": row.get("id"),
         "title": first("job_title", "institution", "name", "title"),
         "subtitle": subtitles.get(kind, subtitle),
-        "dates": " – ".join(filter(None, dates)),
+        "dates": " – ".join(
+            date.fromisoformat(v).strftime("%b %Y") if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) else v
+            for v in dates if v
+        ),
         "location": first("location"),
-        "url": first("project_url", "repository_url", "url", "credential_url"),
+        "gpa": first("grade") if kind == "educations" else None,
+        "url": first("project_url", "url", "credential_url"),
+        "repositoryUrl": first("repository_url") if kind == "projects" else "",
         "body": str(first("description", "summary", "abstract", "notes", "content")),
         "rating": (row.get("proficiency") or "") if kind == "skills" else "",
         "lines": [
@@ -268,7 +274,16 @@ def build_resume(user, app_id=None, style="academic"):
         title = f"{job.title} - {job.company_name_raw}"[:180]
     db.session.remove()
     selection = generate(
-        "Build a complete, concise, one-page resume from this profile in the chosen letter-size template. If a job is supplied, prioritize evidence for its key qualifications. Otherwise choose the strongest achievements for the candidate's career direction. Supply the entire selection in display order. Retain important qualifications and education. Omit redundant sections, courses and bullets. Account for the header, headings, dates, and wrapped lines. Portrait has a narrow sidebar for skills, links and languages; the other formats have one column. Choose individual existing line_ids and course_ids from each entry. Include the description only when its length and information justify the space. Prefer specific accomplishments over repeated descriptions. Never add a section merely to use all the profile data.",
+        "Build a complete one-page resume from this profile in the chosen letter-size template. "
+        "If a job is supplied, prioritize evidence for its key qualifications. Otherwise choose "
+        "the strongest achievements for the candidate's career direction. Supply the entire "
+        "selection in display order. Use the available page for distinct, relevant accomplishments. "
+        "When several achievements support a role, include the strongest supporting bullets. "
+        "Retain important qualifications and education. Account for headings, dates, and wrapped "
+        "lines. Portrait has a narrow sidebar for skills, links and languages; the other formats "
+        "have one column. Choose existing line_ids and individual relevant course_ids. Selected "
+        "courses share one compact paragraph per school. Include descriptions only when they add "
+        "evidence beyond the selected bullets. Omit redundant or unrelated material.",
         context,
         ResumeSelection,
     )
@@ -279,7 +294,9 @@ def build_resume(user, app_id=None, style="academic"):
             sections[kind] = {
                 "id": str(uuid4()),
                 "kind": kind,
-                "label": kind.replace("_", " ").title(),
+                "label": {"educations": "Education", "experiences": "Experience"}.get(
+                    kind, kind.replace("_", " ").title()
+                ),
                 "enabled": True,
                 "entries": [],
             }
@@ -297,10 +314,12 @@ def build_resume(user, app_id=None, style="academic"):
         lines = [
             r["content"] for r in selected_rows(row.get("lines", []), pick.line_ids)
         ]
-        for course in selected_rows(row.get("courses", []), pick.course_ids):
-            if name := join(course.get("code"), course.get("name")):
-                lines.append(name)
         selected = draft_entry(pick.section, row, lines)
+        courses = selected_rows(row.get("courses", []), pick.course_ids)
+        if pick.section == "educations":
+            selected["courses"] = [
+                name for course in courses if (name := course.get("name") or course.get("code"))
+            ]
         if not pick.include_description:
             selected["body"] = ""
         add(pick.section, selected)

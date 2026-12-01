@@ -1,6 +1,7 @@
 import io
 import json
 from unittest.mock import Mock
+from uuid import uuid4
 
 from app.adapters.openai_adapter import strict_schema
 from app.schemas.ai import JobPosting, ProfileChanges
@@ -144,6 +145,28 @@ def test_complete_workflows(api, monkeypatch):
     assert exported.status_code == 200
     downloaded = client.get(f"/api/documents/{exported.json['document_id']}/download")
     assert downloaded.data.startswith(b"%PDF-")
+
+
+def test_resume_keeps_individual_course_selections_after_save(api, monkeypatch):
+    client, adapter, _ = api
+    school = client.post("/api/profile/educations", json={
+        "institution": "Toronto", "courses": [{"name": "Algorithms"}, {"name": "Computer Networks"}],
+    }).json
+    course = next(c for c in school["courses"] if c["name"] == "Computer Networks")
+    selection = {"include_summary": False, "entries": [{
+        "section": "educations", "source_id": school["id"], "line_ids": [],
+        "course_ids": [course["id"]], "include_description": False,
+    }]}
+    monkeypatch.setattr(adapter, "generate", lambda *args: json.dumps(selection))
+    draft = client.post("/api/ai/resume", json={"style": "academic"}).json["draft"]
+    education = draft["sections"][0]["entries"][0]
+    assert education["courses"] == ["Computer Networks"]
+    assert education["lines"] == []
+    education["courses"].append("Digital Systems")
+    draft["layoutVersion"] = 2
+    path = f"/api/resumes/{uuid4()}"
+    assert client.put(path, json={"revision": 0, "draft": draft}).status_code == 200
+    assert client.get(path).json["draft"] == draft
 
 
 def test_import_enriches_existing_education(api, monkeypatch):
