@@ -1,0 +1,16 @@
+Flask
+Flask-Cors
+Flask-SQLAlchemy
+psycopg[binary]
+pydantic[email]>=2,<3
+Flask-JWT-Extended
+argon2-cffi
+google-auth
+requests
+urllib3
+certifi
+python-dotenv
+pypdf
+boto3
+pytest
+ruff
