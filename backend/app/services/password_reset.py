@@ -6,8 +6,11 @@ from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 
 from flask import current_app
+from google.auth.exceptions import GoogleAuthError
+from requests.exceptions import RequestException
 from sqlalchemy import delete, select, update
 
+from app.adapters.gmail_adapter import send_gmail
 from app.adapters.password_adapter import PasswordAdapter
 from app.extensions import db
 from app.models import AuthIdentity, AuthSession, User
@@ -21,8 +24,9 @@ def digest(token):
 
 def send_email(email, token):
     config = current_app.config
+    gmail = config["PASSWORD_RESET_EMAIL_PROVIDER"] == "gmail"
     message = EmailMessage()
-    message["From"] = config["SMTP_FROM"]
+    message["From"] = config["GMAIL_FROM"] if gmail else config["SMTP_FROM"]
     message["To"] = email
     message["Subject"] = "Reset your ApplyPilot password"
     link = f"{config['FRONTEND_URL']}/reset-password#token={token}"
@@ -30,6 +34,14 @@ def send_email(email, token):
         f"Choose a new ApplyPilot password within 15 minutes:\n\n{link}\n\n"
         "If you did not request this email, you can ignore it."
     )
+    if gmail:
+        send_gmail(
+            message,
+            client_id=config["GMAIL_OAUTH_CLIENT_ID"],
+            client_secret=config["GMAIL_OAUTH_CLIENT_SECRET"],
+            refresh_token=config["GMAIL_OAUTH_REFRESH_TOKEN"],
+        )
+        return
     with smtplib.SMTP(config["SMTP_HOST"], config["SMTP_PORT"], timeout=10) as smtp:
         smtp.starttls(context=ssl.create_default_context())
         if config["SMTP_USERNAME"]:
@@ -39,7 +51,16 @@ def send_email(email, token):
 
 def request_reset(email):
     config = current_app.config
-    if not config["SMTP_HOST"] or not config["SMTP_FROM"]:
+    required_settings = {
+        "smtp": ("SMTP_HOST", "SMTP_FROM"),
+        "gmail": (
+            "GMAIL_FROM",
+            "GMAIL_OAUTH_CLIENT_ID",
+            "GMAIL_OAUTH_CLIENT_SECRET",
+            "GMAIL_OAUTH_REFRESH_TOKEN",
+        ),
+    }.get(config["PASSWORD_RESET_EMAIL_PROVIDER"])
+    if not required_settings or not all(config[key] for key in required_settings):
         raise AuthError("Password reset email is not configured.", 503)
     user = db.session.scalar(
         select(User)
@@ -70,7 +91,7 @@ def request_reset(email):
     db.session.commit()
     try:
         send_email(recipient, token)
-    except (OSError, smtplib.SMTPException) as exc:
+    except (OSError, smtplib.SMTPException, GoogleAuthError, RequestException) as exc:
         current_app.logger.error(
             "Password reset email delivery failed (%s)", type(exc).__name__
         )

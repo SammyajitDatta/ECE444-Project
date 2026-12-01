@@ -30,6 +30,13 @@ def create_app() -> Flask:
         JWT_REFRESH_COOKIE_PATH="/api/auth",
         GOOGLE_CLIENT_ID=os.getenv("GOOGLE_CLIENT_ID", "").strip(),
         FRONTEND_URL=os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/"),
+        PASSWORD_RESET_EMAIL_PROVIDER=os.getenv(
+            "PASSWORD_RESET_EMAIL_PROVIDER", "smtp"
+        ),
+        GMAIL_OAUTH_CLIENT_ID=os.getenv("GMAIL_OAUTH_CLIENT_ID"),
+        GMAIL_OAUTH_CLIENT_SECRET=os.getenv("GMAIL_OAUTH_CLIENT_SECRET"),
+        GMAIL_OAUTH_REFRESH_TOKEN=os.getenv("GMAIL_OAUTH_REFRESH_TOKEN"),
+        GMAIL_FROM=os.getenv("GMAIL_FROM"),
         SMTP_HOST=os.getenv("SMTP_HOST"),
         SMTP_PORT=int(os.getenv("SMTP_PORT") or 587),
         SMTP_USERNAME=os.getenv("SMTP_USERNAME"),
