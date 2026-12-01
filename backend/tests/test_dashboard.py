@@ -1,61 +1,35 @@
-from datetime import UTC, datetime, timedelta
+from unittest.mock import Mock
+
+from flask import g
+
+from app.routes import dashboard_routes
 
 
-def test_dashboard_updates_and_is_scoped_to_owner(api):
-    client, _, other = api
-    path = "/api/dashboard"
-    empty = client.get(path)
-    assert empty.cache_control.no_store
-    assert empty.json["applications_by_status"] == {}
-
-    future = (datetime.now(UTC) + timedelta(days=2)).isoformat()
-    created = client.post(
-        "/api/applications",
-        data={
-            "position": "Developer",
-            "company": "Example",
-            "follow_up_at": future,
-        },
-    ).json
-    application = "/api/applications/" + str(created["id"])
-    for status in ("scheduled", "cancelled"):
-        assert (
-            client.post(
-                application + "/interviews",
-                json={
-                    "title": status,
-                    "status": status,
-                    "start_at": future,
-                },
-            ).status_code
-            == 201
-        )
-    assert (
-        client.post(
-            "/api/profile/skills", json={"name": "Python", "proficiency": 4}
-        ).status_code
-        == 201
-    )
-    assert (
-        client.post(
-            "/api/profile/experiences",
-            json={
-                "job_title": "Intern",
-                "organization_name": "Example",
-                "is_current": True,
-            },
-        ).status_code
-        == 201
-    )
-    data = client.get(path).json
-    assert sum(data["applications_by_status"].values()) == 1
-    assert data["recent_applications"][0]["id"] == created["id"]
-    assert data["upcoming_count"] == 1
-    assert [i["title"] for i in data["upcoming_interviews"]] == ["scheduled"]
-    assert data["follow_ups"][0]["id"] == created["id"]
-    assert data["skill_count"] == data["experience_count"] == 1
-    assert data["skills"] == ["Python"]
-    assert data["experiences"][0]["job_title"] == "Intern"
-    assert client.get(path, headers=other).json == empty.json
-    assert client.patch(application, json={"status": "closed"}).status_code == 200
-    assert client.get(path).json["follow_ups"] == []
+def test_dashboard_summarizes_owner_queries_and_serializes_utc(app, session, monkeypatch):
+    recent = {"id": 4, "status": "applied", "position": "Engineer", "company": "Lab"}
+    from datetime import datetime
+    upcoming = {"id": 2, "application_id": 4, "title": "Panel", "start_at": datetime(2026, 5, 1),
+                "position": "Engineer", "company": "Lab"}
+    results = []
+    for rows in [[("applied", 3)], [recent], [upcoming], [], []]:
+        result = Mock()
+        result.all.return_value = rows
+        result.mappings.return_value.all.return_value = rows
+        results.append(result)
+    session.execute.side_effect = results
+    session.scalar.return_value = 7
+    session.scalars.return_value.all.return_value = ["Python"]
+    # The model query descriptor uses the application's configured session.
+    session.query.return_value.filter_by.return_value.count.side_effect = [6, 0]
+    with app.test_request_context():
+        g.owner = 42
+        response = dashboard_routes.dashboard()
+    data = response.get_json()
+    assert data["applications_by_status"] == {"applied": 3}
+    assert data["recent_applications"] == [recent]
+    assert data["upcoming_count"] == 7
+    assert data["upcoming_interviews"][0]["start_at"].endswith("Z")
+    assert (data["skills"], data["skill_count"], data["experience_count"]) == (["Python"], 6, 0)
+    assert response.cache_control.no_store
+    for call in session.execute.call_args_list:
+        assert 42 in call.args[0].compile().params.values()

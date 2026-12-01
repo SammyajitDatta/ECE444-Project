@@ -1,40 +1,61 @@
+"""Unit-test boundaries are active before pytest imports any test modules."""
+import getpass
+import os
+import sys
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import MagicMock
+
 import pytest
-from app.app import create_app
-from app.extensions import db
-from sqlalchemy import BigInteger
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.ext.compiler import compiles
 
 
-@compiles(BigInteger, "sqlite")
-def sqlite_integer(*args, **kwargs):
-    return "INTEGER"
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config):
+    # On Windows a sandbox may inherit USERNAME from the launching account.
+    # Use the process account for both pytest's temporary files and its cache.
+    account = os.getlogin() if os.name == "nt" else getpass.getuser()
+    # Inherit only the operating-system settings needed by Python and temporary files.
+    keep = {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG",
+            "LC_ALL", "TZ", "VIRTUAL_ENV", "PYTHONPATH", "PYTEST_CURRENT_TEST"}
+    for name in list(os.environ):
+        if name.upper() not in keep:
+            del os.environ[name]
+    os.environ.update(USER=account, PYTHON_DOTENV_DISABLED="1", AWS_EC2_METADATA_DISABLED="true",
+                      AWS_CONFIG_FILE=os.devnull, AWS_SHARED_CREDENTIALS_FILE=os.devnull)
 
+    def offline(event, args):
+        if event in {"socket.connect", "socket.getaddrinfo", "socket.sendto",
+                     "socket.sendmsg", "sqlite3.connect"}:
+            raise AssertionError(f"Unexpected I/O during a unit test: {event}")
+        if event == "open" and isinstance(args[0], (str, bytes)):
+            name = Path(os.fsdecode(args[0])).name.lower()
+            if name == ".env" or name.startswith(".env."):
+                raise AssertionError("Unit tests cannot read dotenv files")
 
-@compiles(JSONB, "sqlite")
-def sqlite_json(*args, **kwargs):
-    return "JSON"
+    sys.addaudithook(offline)
 
 
 @pytest.fixture
-def api(monkeypatch, tmp_path):
-    monkeypatch.setenv("DATABASE_URL", "sqlite://")
-    monkeypatch.setenv("MODE", "local")
-    monkeypatch.setenv("DATA_PATH", str(tmp_path))
-    monkeypatch.setenv("JWT_SECRET_KEY", "test-only-key-which-is-over-32-bytes")
-    monkeypatch.setenv("OPENAI_API_KEY", "test")
-    app = create_app()
-    app.testing = True
-    with app.app_context():
-        db.create_all()
-    client = app.test_client()
-    tokens = []
-    for name in ["first", "second"]:
-        response = client.post(
-            "/api/auth/register",
-            json={"email": f"{name}@example.com", "password": "example-password"},
-        )
-        assert response.status_code == 201
-        tokens.append("Bearer " + response.json["access_token"])
-    client.environ_base["HTTP_AUTHORIZATION"] = tokens[0]
-    return client, app.extensions["ai_repository"], {"Authorization": tokens[1]}
+def app():
+    from flask import Flask
+    return Flask("unit-tests", static_folder=None)
+
+
+@pytest.fixture
+def session(monkeypatch):
+    from app.extensions import db
+    fake = MagicMock(name="database_session")
+    monkeypatch.setattr(db, "session", fake)
+    # Route both Model.query and db.session.query through the same test double.
+    monkeypatch.setattr(db.Model, "query_class", lambda model, **kwargs: fake.query(model))
+    return fake
+
+
+@pytest.fixture
+def pdf_bytes():
+    from pypdf import PdfWriter
+    output = BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    writer.write(output)
+    return output.getvalue()

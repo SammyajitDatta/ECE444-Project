@@ -254,3 +254,41 @@ Patrick is a compliance investigator at the Office of the Privacy Commissioner o
 
 ## Questions to Clarify
 Currently we do not have questions that require any clarifications.
+
+## Current scope after Milestone 2
+
+The goal, personas, user stories, and initial scope above describe the original plan. The following requirements describe what applicants can do in the December 1, 2026 build and identify the parts of that plan that remain open.
+
+### Changes to the original workflows
+
+| Original story | Current requirement | What changed for the applicant |
+|---|---|---|
+| 2. Application tracking dashboard | The application board shows company, position, status, and applied date on each card. When the date is missing, the card indicates whether the applicant has yet to apply or the date is unspecified. | Applicants can search and filter a paginated board. The home dashboard also brings recent applications, upcoming interviews, and follow-ups together. |
+| 3. Tailored resume generation | From a saved application, generate an editable one-page draft using the posting and selected material from the master profile. Choose an Academic, Engineering, or Portrait layout. | Built-in layouts give applicants a starting point without preparing a template file. They can select individual profile bullets, group skills, reorder sections, preview the result, and save revisions. They can download PDF or Word, save a PDF to Documents, or attach it to the application. |
+| 5. Company and role research | Request and save a company overview, interview questions, or a summary of workplace culture and employee sentiment. Research answers include inline source links. | Applicants can open the topic they need and revisit its saved answer. If the employer cannot be verified or a cited answer is unavailable, the app reports the limitation. |
+| 6. Past interview question retrieval | Once an application has a company and position, the applicant can research questions at any stage, including Pending. Results must distinguish questions reported by candidates from suggested practice and acknowledge sparse role-specific evidence. | Applicants can start preparing before an interview is scheduled. If few public reports exist for a role, they can still practice while knowing which questions have been reported. |
+| 8. Quick application entry | Enter a posting manually or fill the form from a public URL or a saved PDF, HTML, or text file. When the import omits a value, keep the applicant's existing entry for that field. | Applicants can review and correct imported details before saving. Manual entry remains available when the posting cannot be read. |
+| 9. Tailored outreach | Choose **Job outreach** or **Coffee chat**, enter a recipient name or select a contact, and edit the saved subject and body. Job outreach refers to the opening and draws on relevant profile experience when available. A coffee-chat draft asks about the team's work. | Applicants can choose the message that fits their purpose. Either type can use the application's one AI-generated draft. An editable template covers the other type without a second generation charge. The applicant sends the finished message externally. |
+
+### Additional features
+
+| Feature | What the applicant can do |
+|---|---|
+| Accounts and recovery | Register and sign in with a password, use Google sign-in when configured, and request a password-reset email. Each applicant manages their own profile, applications, and documents. |
+| Master resume import | Import a resume to merge skills, experience, education, projects, and other entries into the profile. An applicant rebuilding their profile from a master resume can choose **Replace all profile sections**. Before applying it, the app asks for confirmation and explains that entries missing from the file will be removed. Basic information and the headshot are retained. |
+| Profile headshot | Upload a professional headshot, see it on the profile, and choose whether to include it in a resume layout that supports photos. |
+| Application details | Save a role as Pending before applying. Keep its salary, responsibilities, qualifications, skills, perks, notes, and follow-up date together. Record an employer decline separately from the applicant's decision to withdraw. |
+| Supporting documents | Upload a PDF resume, cover letter, or transcript of up to 20 MiB per file. Search, rename, and download saved documents and associate them with the relevant application. |
+| Interview management | Track several interview rounds for one application, including rounds awaiting a start time. Expand a round to see meeting details, questions, preparation notes, feedback, outcome, and follow-up. A separate interview list brings rounds from different applications together. |
+| Contact lookup | Optionally search once per application for hiring contacts and employees to approach for coffee chats. Both groups are searched concurrently with a 30-second deadline. The app reports empty or timed-out results per group, and the applicant can enter a name directly. |
+
+### Features outside the current release and targets still open
+
+| Original requirement | Current status |
+|---|---|
+| Production HTTPS-only uploads (Story 1) | **Deferred in the original scope.** Authenticated document upload is available. Production enforcement across upload endpoints and browsers remains unverified. |
+| Uploaded resume layouts and feedback (Goal and Story 3) | **Outside the current editor.** Applicants can import resume content and use built-in layouts. Uploading a custom layout and receiving a separate critique of the tailored resume remain outside the release. |
+| Relevant experience selection and generation speed (Stories 3 and 4) | **Open quality targets.** The original targets were 50 correct selections across 50 reference cases and an editable draft within three minutes for every request under a load of 50 concurrent requests. These targets remain unverified. The original timing condition allowed templates up to two pages. Automatic generation currently targets one page. |
+| Citation detail (Stories 5 and 6) | **Partially delivered.** The app checks for at least one citation in each research answer. Per-source retrieval dates and individual citation checks for every factual claim or reported question remain outstanding. |
+| Personal STAR answers (Story 7) | **Excluded in the original scope.** A professional profile may lack the personal context needed to write a reliable answer. Applicants can record their own answers in preparation notes. |
+| Fixed application-entry time (Story 8) | **Excluded in the original scope.** Posting formats and the amount of manual correction vary. Assisted entry is available, and the proposed average of 1 to 1.5 minutes remains outside the acceptance criteria. |
