@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { request } from '../api/client.js'
 import FormField from './FormField.jsx'
+import BrandWordmark from './BrandWordmark.jsx'
 
 export default function PasswordRecovery({ reset, onReset }) {
   const navigate = useNavigate()
@@ -39,7 +40,7 @@ export default function PasswordRecovery({ reset, onReset }) {
   }
 
   return <main className="auth-page"><section className="auth-card">
-    <p className="auth-brand">ApplyPilot</p>
+    <BrandWordmark className="auth-brand" />
     <h1>{reset ? 'Choose a new password' : 'Forgot password?'}</h1>
     {invalidLink && <p role="alert">This link is missing its reset token.</p>}
     {!message && !invalidLink && <form className="auth-form" onSubmit={submit}>

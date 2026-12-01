@@ -2,8 +2,8 @@
 .header-inner, .workspace { width: min(66rem, calc(100% - 2rem)); margin-inline: auto; }
 .header-inner, .header-inner nav, .editor-actions, .entry-controls, .section-heading { display: flex; align-items: center; gap: .65rem; }
 .header-inner { min-height: 3.8rem; gap: clamp(.6rem, 3vw, 2.5rem); }
-.wordmark { display: inline-flex; align-items: center; gap: .45rem; color: var(--color-text); font-weight: 750; letter-spacing: -.04em; text-decoration: none; }
-.wordmark span { background: var(--color-primary); color: var(--color-on-primary); border-radius: .5rem; padding: .15rem .45rem; }
+.wordmark { display: inline-flex; flex-shrink: 0; }
+.wordmark img { display: block; width: 8.25rem; height: auto; }
 .header-inner nav a, .section-nav a { color: var(--color-text-muted); text-decoration: none; padding: .45rem .7rem; border-radius: .45rem; font-size: .9rem; }
 .header-inner nav a.active, .section-nav a.active { background: var(--color-primary-surface); color: var(--color-text); font-weight: 650; }
 .header-inner > button { margin-left: auto; }
@@ -55,7 +55,6 @@
 @media (max-width: 32rem) {
   .editor-fields { grid-template-columns: 1fr; }
   .header-inner, .header-inner nav { gap: .2rem; }
-  .wordmark span { display: none; }
 }
 .field-group { grid-column: 1 / -1; margin: .8rem 0 0; border-top: 1px solid var(--color-border); padding-top: 1.2rem; font-size: 1rem; }
 .field-group:first-child { border: 0; padding-top: 0; margin: 0; }

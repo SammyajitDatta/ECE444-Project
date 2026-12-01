@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { signInWithGoogle } from '../api/auth.js'
 import GoogleSignIn from './GoogleSignIn.jsx'
+import BrandWordmark from './BrandWordmark.jsx'
 
 export default function AuthForm({
   title,
@@ -54,7 +55,7 @@ export default function AuthForm({
   return (
     <main className="auth-page">
       <section className="auth-card" aria-labelledby="auth-title">
-        <p className="auth-brand">ApplyPilot</p>
+        <BrandWordmark className="auth-brand" />
         <h1 id="auth-title">{title}</h1>
         <form className="auth-form" onSubmit={handleSubmit} aria-busy={pending === 'password'}>
           {linkCredential ? <div className="auth-field">

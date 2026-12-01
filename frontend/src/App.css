@@ -17,10 +17,10 @@
 }
 
 .auth-brand {
+  display: block;
+  width: min(11rem, 100%);
+  height: auto;
   margin: 0 0 0.75rem;
-  color: var(--color-primary);
-  font-size: 0.875rem;
-  font-weight: 700;
 }
 
 .auth-card h1,
