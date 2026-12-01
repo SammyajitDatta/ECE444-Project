@@ -1,3 +1,5 @@
+import json
+import re
 from base64 import b64encode
 from html.parser import HTMLParser
 from io import BytesIO
@@ -8,11 +10,45 @@ from pydantic import ValidationError
 from pypdf import PdfReader
 
 
+def posting_json_ld(data):
+    """Keep job details, omitting the all-zero salary some boards publish for missing pay."""
+    if '"baseSalary"' not in data:
+        return data
+    try:
+        root = json.loads(data)
+    except (ValueError, RecursionError):
+        return data
+    nodes = [root]
+    changed = False
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, list):
+            nodes.extend(node)
+            continue
+        if not isinstance(node, dict):
+            continue
+        if "@graph" in node:
+            nodes.append(node["@graph"])
+        types = node.get("@type")
+        if "JobPosting" not in (types if isinstance(types, list) else [types]):
+            continue
+        salary = node.get("baseSalary")
+        value = salary.get("value") if isinstance(salary, dict) else salary
+        amounts = [value.get(k) for k in ("value", "minValue", "maxValue")] if isinstance(value, dict) else [value]
+        amounts = [str(n).strip() for n in amounts if n is not None]
+        if amounts and all(re.fullmatch(r"0+(?:\.0+)?", n) for n in amounts):
+            del node["baseSalary"]
+            node.pop("salaryCurrency", None)
+            changed = True
+    return json.dumps(root, ensure_ascii=False) if changed else data
+
+
 class PostingHTML(HTMLParser):
     def __init__(self):
         super().__init__()
         self.parts = []
         self.hidden = None
+        self.json_ld = False
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
@@ -21,6 +57,7 @@ class PostingHTML(HTMLParser):
             and not self.hidden
             and (attributes.get("type") or "").lower().split(";")[0].strip() == "application/ld+json"
         ):
+            self.json_ld = True
             return
         if not self.hidden and tag in {"script", "style", "template", "noscript"}:
             self.hidden = tag
@@ -33,6 +70,8 @@ class PostingHTML(HTMLParser):
             self.parts.append("\n")
         elif tag == "li":
             self.parts.append("\n- ")
+            if attributes.get("data-label"):
+                self.parts.append(attributes["data-label"] + " ")
         elif tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
             self.parts.append("\n" + "#" * int(tag[1]) + " ")
         elif tag in {"strong", "b", "em", "i"}:
@@ -43,6 +82,8 @@ class PostingHTML(HTMLParser):
             self.parts.append(" " + href + " ")
 
     def handle_endtag(self, tag):
+        if tag == "script":
+            self.json_ld = False
         if tag == self.hidden:
             self.hidden = None
         if not self.hidden and tag in {"strong", "b", "em", "i"}:
@@ -65,7 +106,7 @@ class PostingHTML(HTMLParser):
 
     def handle_data(self, data):
         if not self.hidden:
-            self.parts.append(data)
+            self.parts.append(posting_json_ld(data) if self.json_ld else data)
 
 
 def read_document(upload):

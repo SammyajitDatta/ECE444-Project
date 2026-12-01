@@ -9,7 +9,7 @@ function searchMessage(result, group) {
   let message
   if (status === 'timed_out') message = `Couldn’t find a ${label} within 30 seconds.`
   else if (status === 'unverified') message = `Couldn’t verify the employer to identify a ${label}.`
-  else if (status === 'error') message = 'The contact search failed. You can try again.'
+  else if (status === 'error') message = 'The contact search did not return results.'
   else if (!saved) message = `Couldn’t find a public ${label} for this posting.`
   return message && message + (saved ? ' Showing previously saved contacts.' : ' You can enter a name below.')
 }
@@ -18,7 +18,7 @@ function ContactFinder({ api, path, row, entry, setEntry }) {
   const [group, setGroup] = useState('hiring')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const result = entry?.outdated ? null : entry?.result
+  const result = entry?.outdated || entry?.pending ? null : entry?.result
   const pending = busy || entry?.pending
 
   useEffect(() => {
@@ -45,10 +45,8 @@ function ContactFinder({ api, path, row, entry, setEntry }) {
       setEntry(await api(path + '/research/contacts', 'POST', {company: row.company, position: row.position}))
     } catch (err) {
       setError(err.message)
-      if (err.status === 409) {
-        try { setEntry((await api(path)).contacts) }
-        catch (refreshError) { setError(refreshError.message) }
-      }
+      try { setEntry((await api(path)).contacts) }
+      catch (refreshError) { setError(refreshError.message) }
     } finally { setBusy(false) }
   }
 
@@ -63,12 +61,12 @@ function ContactFinder({ api, path, row, entry, setEntry }) {
 
   return <section className="research-box">
     <div className="section-heading"><h2>Find a contact</h2>
-      <button type="button" disabled={pending || !row.company || !row.position} onClick={search}>
-        {pending ? 'Searching the web…' : entry?.result ? 'Search again' : 'Search the web'}
-      </button>
+      {(!entry?.result || pending) && <button type="button" disabled={pending || !row.company || !row.position} onClick={search}>
+        {pending ? 'Searching the web…' : 'Search the web'}
+      </button>}
     </div>
-    <p>Search both groups at {row.company} for up to 30 seconds, or enter a recipient below.</p>
-    {entry?.outdated && <p role="status">The posting changed. Search again for current contacts.</p>}
+    {!entry?.result && <p>Search both groups at {row.company} once, or enter a recipient below.</p>}
+    {entry?.outdated && <p role="status">The posting changed after the contact search. Enter a recipient below.</p>}
     {error && <p role="alert" className="auth-error">{error}</p>}
     <div role="tablist" aria-label="Contact groups" className="contact-tabs" onKeyDown={navigateTabs}>
       {Object.entries(groups).map(([key, label]) => <button key={key} type="button" role="tab"
@@ -98,7 +96,7 @@ function ContactFinder({ api, path, row, entry, setEntry }) {
   </section>
 }
 
-function DraftCard({ api, path, draft, contacts, kind, setDraft, busy, setBusy, reloadDrafts }) {
+function DraftCard({ api, path, draft, contacts, kind, active, template, setDraft, busy, setBusy, reloadDrafts }) {
   const [choice, setChoice] = useState(null)
   const [customName, setCustomName] = useState(draft?.recipient ?? '')
   const [edit, setEdit] = useState(null)
@@ -122,7 +120,7 @@ function DraftCard({ api, path, draft, contacts, kind, setDraft, busy, setBusy, 
       } else if (draft) {
         setDraft(await api(endpoint + '/recipient', 'PATCH', {...recipient, revision: draft.revision}))
       } else {
-        setDraft(await api(endpoint, 'POST', recipient))
+        setDraft(await api(template ? endpoint + '/template' : endpoint, 'POST', recipient))
       }
     } catch (err) {
       setError(err.message)
@@ -134,7 +132,7 @@ function DraftCard({ api, path, draft, contacts, kind, setDraft, busy, setBusy, 
     finally { setBusy(false) }
   }
 
-  return <section className="research-box outreach-card">
+  return <section hidden={!active} className="research-box outreach-card">
     <h2>{kind === 'job_outreach' ? 'Job outreach' : 'Coffee chat'}</h2>
     <form onSubmit={submit}>
       {edit ? <>
@@ -156,9 +154,10 @@ function DraftCard({ api, path, draft, contacts, kind, setDraft, busy, setBusy, 
           <input required maxLength={120} value={customName} disabled={busy} autoComplete="off"
             onChange={event => { setChoice('custom'); setCustomName(event.target.value) }}/>
         </label>}
-        {!draft && <small>You can generate one draft per application. Choose the message type before generating.</small>}
+        {!draft && <small>{template ? 'Your AI draft is saved for the other message type. This template is editable and uses no AI credits.'
+          : 'You can generate one AI draft per application.'}</small>}
         <button className="primary-action" disabled={busy || !recipientName || recipientName === draft?.recipient}>
-          {draft ? (busy ? 'Updating…' : 'Refresh greeting') : (busy ? 'Writing…' : 'Generate draft')}
+          {draft ? (busy ? 'Updating…' : 'Refresh greeting') : template ? 'Use template' : (busy ? 'Writing…' : 'Generate draft')}
         </button>
       </>}
     </form>
@@ -173,22 +172,21 @@ function DraftCard({ api, path, draft, contacts, kind, setDraft, busy, setBusy, 
 
 export default function Outreach({ api, row }) {
   const [drafts, setDrafts] = useState(row.outreach ?? {})
-  const [preferredKind, setKind] = useState('job_outreach')
+  const [kind, setKind] = useState(row.outreach?.coffee_chat && !row.outreach.job_outreach ? 'coffee_chat' : 'job_outreach')
   const [busy, setBusy] = useState(false)
-  const savedKinds = Object.keys(drafts)
-  const kind = savedKinds.length === 1 ? savedKinds[0] : preferredKind
   const [entry, setEntry] = useState(row.contacts)
   const result = entry?.outdated ? null : entry?.result
   const hiring = result?.hiring ?? []
   const path = '/applications/' + row.id
   return <div className="research-topics">
     <ContactFinder api={api} path={path} row={row} entry={entry} setEntry={setEntry}/>
-    <label className="draft-selector">Message type<select value={kind} disabled={busy || savedKinds.length === 1} onChange={event => setKind(event.target.value)}>
+    <label className="draft-selector">Message type<select value={kind} disabled={busy} onChange={event => setKind(event.target.value)}>
       <option value="job_outreach">Job outreach</option><option value="coffee_chat">Coffee chat</option>
     </select></label>
-    <DraftCard key={kind} api={api} path={path} draft={drafts[kind]} kind={kind}
-      contacts={kind === 'job_outreach' ? hiring : [...hiring, ...(result?.general ?? [])]}
+    {['job_outreach', 'coffee_chat'].map(type => <DraftCard key={type} api={api} path={path} draft={drafts[type]} kind={type}
+      active={kind === type} template={!drafts[type] && Object.keys(drafts).length > 0}
+      contacts={type === 'job_outreach' ? hiring : [...hiring, ...(result?.general ?? [])]}
       busy={busy} setBusy={setBusy} reloadDrafts={setDrafts}
-      setDraft={draft => setDrafts(current => ({...current, [kind]: draft}))}/>
+      setDraft={draft => setDrafts(current => ({...current, [type]: draft}))}/>)}
   </div>
 }

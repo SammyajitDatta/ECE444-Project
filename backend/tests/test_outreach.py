@@ -141,9 +141,19 @@ def test_contact_lookup_and_drafting(api, monkeypatch, kind):
     assert updated["body"] == edits["body"].replace(original["name"], "Lee", 1)
     assert client.patch(refresh, json=change).status_code == 409
     assert client.get(path).json["outreach"] == {kind: updated}
+    alternate = job if kind == "coffee_chat" else coffee
+    if alternate == job:
+        assert client.post(alternate + "/template", json={"contact_id": peer["id"]}).status_code == 400
+    template = client.post(alternate + "/template", json={"recipient": "Morgan"}).json
+    assert template["body"].startswith("Hi Morgan,")
+    assert ("attached my resume" if alternate == job else "coffee chat") in template["body"]
+    assert client.post(alternate + "/template", json={"recipient": "Sam"}).status_code == 409
+    assert client.get(path).json["outreach"][kind] == updated
+    assert client.patch(alternate, json={**edits, "revision": template["revision"]}).status_code == 200
     assert client.patch(path, json={"position": "Designer"}).json["contacts"][
         "outdated"
     ]
+    assert client.post(lookup, json={**target, "position": "Designer"}).json["outdated"]
     assert (
         client.patch(
             refresh, json={"contact_id": original["id"], "revision": updated["revision"]}
@@ -192,13 +202,8 @@ def test_empty_contacts_and_existing_draft(api, monkeypatch):
     lookup = path + "/research/contacts"
     empty = client.post(lookup, json=target).json
     assert empty["result"]["hiring"] == empty["result"]["general"] == []
-    search.return_value = (
-        json.dumps(dict(employer_verified=False, contacts=[])),
-        [],
-    )
-    result = client.post(lookup, json=target).json["result"]
-    assert result["status"] == {"hiring": "unverified", "general": "unverified"}
-    assert client.get(path).json["contacts"]["result"] == result
+    assert client.post(lookup, json=target).json == empty
+    assert search.call_count == 2  # One request per contact group, both from the first lookup.
 
 
 @pytest.mark.parametrize("kind", ["job_outreach", "coffee_chat"])

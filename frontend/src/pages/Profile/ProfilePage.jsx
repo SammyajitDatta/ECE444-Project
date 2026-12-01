@@ -107,13 +107,14 @@ export default function ProfilePage({ token, onUserChange, onExpired }) {
   if (!Object.hasOwn(sections, section)) return <Navigate to="/profile" replace />
   return <main className="workspace"><h1>Your profile</h1>
     <details className="editor-card profile-import"><summary>Upload existing resume or master resume</summary>
-    <AiDocumentImport label="Resume file" action="Import to profile" disabled={!profile}
+    <AiDocumentImport label="Resume file" action="Fill profile" disabled={!profile} allowProfileReplacement
+      onBusy={busy => { if (busy) setImportMessage('') }}
       importFile={async data => {
         const result = await mutate('/import', 'POST', data)
         setProfile(result.profile)
         onUserChange(result.profile)
         setImportVersion(v => v + 1)
-        setImportMessage(result.changes.length
+        setImportMessage(data.get('mode') === 'replace' ? 'Profile sections replaced from your resume.' : result.changes.length
           ? 'Profile updated.'
           : 'Your profile already includes these details.')
       }}/>

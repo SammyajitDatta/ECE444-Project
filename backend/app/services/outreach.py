@@ -105,13 +105,41 @@ def generate_outreach(application, kind, options):
         },
         OutreachEmail,
     )
-    name = " ".join(filter(None, (profile.get("first_name"), profile.get("last_name"))))
+    return save_draft(application, kind, recipient, email.subject, email.body)
+
+
+def template_outreach(application, kind, options):
+    if kind not in PROMPTS:
+        abort(404, "Unknown outreach type.")
+    if db.session.get(OutreachDraft, (application.id, kind)):
+        abort(409, "A draft is already saved for this message type.")
+    other = "coffee_chat" if kind == "job_outreach" else "job_outreach"
+    if db.session.get(OutreachDraft, (application.id, other)) is None:
+        abort(409, "Choose the message type for your first draft.")
+    recipient = recipient_name(application, kind, options)
+    role = application.job.title
+    company = application.job.company_name_raw
+    if kind == "job_outreach":
+        subject = f"{role} opening"
+        body = (f"I'm reaching out about the {role} opening at {company}. "
+                "I've attached my resume for context. I'd welcome a chance to discuss the role.")
+    else:
+        subject = f"Coffee chat about {company}"
+        body = (f"I'm interested in the {role} role at {company} and would love to hear "
+                "what the work looks like day to day. Would you have 15 minutes for a coffee chat?")
+    if len(subject) > 49 or len(subject.splitlines()) != 1:
+        subject = "Interest in the role" if kind == "job_outreach" else "Quick coffee chat?"
+    return save_draft(application, kind, recipient, subject, body)
+
+
+def save_draft(application, kind, recipient, subject, body):
+    name = " ".join(filter(None, (application.user.first_name, application.user.last_name)))
     closing = "\n\nBest,\n" + name if name else "\n\nThank you!"
     draft = OutreachDraft(application_id=application.id, kind=kind)
     db.session.add(draft)
     draft.recipient = recipient
-    draft.subject = email.subject
-    draft.body = f"Hi {recipient},\n\n{email.body}{closing}"
+    draft.subject = subject
+    draft.body = f"Hi {recipient},\n\n{body}{closing}"
     result = draft.as_dict()
     db.session.commit()
     return result

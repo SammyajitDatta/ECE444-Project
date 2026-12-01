@@ -133,7 +133,7 @@ def search_group(repository, context, group):
     return contacts, "found" if contacts else "not_found"
 
 
-def search_contacts(repository, context, previous=None):
+def search_contacts(repository, context):
     # Workers only call the provider. The request thread alone saves the final result.
     deadline = monotonic() + SEARCH_SECONDS
     pool = ThreadPoolExecutor(max_workers=len(GROUP_TASKS))
@@ -153,8 +153,6 @@ def search_contacts(repository, context, previous=None):
                 except HTTPException as error:
                     errors.append(error)
                     status = "error"
-            if status in {"error", "timed_out", "unverified"} and previous:
-                contacts = previous.get(group, [])
             results[group] = contacts
             statuses[group] = status
         if len(errors) == len(jobs):

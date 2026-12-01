@@ -1,15 +1,17 @@
 import io
 import json
+from pathlib import Path
 from unittest.mock import Mock
 from uuid import uuid4
 
+import pytest
 from app.adapters.openai_adapter import strict_schema
 from app.schemas.ai import JobPosting, ProfileChanges
 from pypdf import PdfWriter
 
 
-def upload(client, path, filename="resume.txt", data=b"Sample details"):
-    return client.post(path, data={"file": (io.BytesIO(data), filename)})
+def upload(client, path, filename="resume.txt", data=b"Sample details", **form):
+    return client.post(path, data={"file": (io.BytesIO(data), filename), **form})
 
 
 def change(section, existing_id=None, **values):
@@ -67,6 +69,56 @@ def test_amd_feed_matches_requisition(monkeypatch):
     assert "USD $20/Hr." in public_posting.fetch_posting(link)[0]["text"]
     feed["job"]["data"]["req_id"] = "97923"
     assert public_posting.fetch_posting(link)[0]["text"] == "Software Engineer"
+
+
+@pytest.mark.parametrize("source", ["embedded", "feed", "saved"])
+def test_import_amd_hiring_target_over_zero_schema(api, monkeypatch, source):
+    from app.services import public_posting
+
+    client, adapter, _ = api
+    url = "https://careers.amd.com/careers-home/jobs/97922"
+    record = {"req_id": "97922", "tags2": ["CAD $78,400.00/Yr."], "tags3": ["CAD $112,000.00/Yr."],
+              "tags5": ["CAD $89,600.00/Yr."], "tags6": ["CAD $134,400.00/Yr."]}
+    schema = {"@type": "JobPosting", "title": "Engineer", "salaryCurrency": "USD",
+              "baseSalary": {"currency": "USD", "value": {"value": 0, "minValue": 0, "maxValue": 0, "unitText": "YEAR"}}}
+    html = '<script type="application/ld+json">' + json.dumps(schema) + '</script>'
+    if source == "embedded":
+        html += "<script> window.jobDescriptionConfig = " + json.dumps({"job": record}) + ";</script>"
+    elif source == "saved":
+        html += ('<li data-label="Hiring Target Min:"><span>CAD $89,600.00/Yr.</span></li>'
+                 '<li data-label="Hiring Target Max:"><span>CAD $134,400.00/Yr.</span></li>')
+
+    def page(link, accept, types):
+        if link == url:
+            return html, url
+        assert source == "feed"
+        return json.dumps({"job": {"data": record}}), link
+
+    def extract(instructions, context, contract, document):
+        assert "Engineer" in document["text"]
+        assert "baseSalary" not in document["text"]
+        assert "USD" not in document["text"]
+        assert "$89,600.00/Yr." in document["text"]
+        # Even a model that returns the old defaults cannot displace the labeled pay.
+        return json.dumps(posting(salary_min=0, salary_max=0, salary_currency="USD", salary_period="year"))
+
+    monkeypatch.setattr(public_posting, "fetch_page", page)
+    monkeypatch.setattr(adapter, "generate", extract)
+    response = (upload(client, "/api/ai/job", "job.html", html.encode()) if source == "saved"
+                else client.post("/api/ai/job", json={"url": url}))
+    assert response.status_code == 200
+    result = response.json
+    assert float(result["salary_min"]) == 89600
+    assert float(result["salary_max"]) == 134400
+    assert (result["salary_currency"], result["salary_period"]) == ("CAD", "year")
+
+
+def test_nonzero_salary_schema_preserved():
+    from app.services.ai_gateway import html_document
+
+    job = {"@type": "JobPosting", "baseSalary": {"currency": "CAD", "value": {"minValue": 0, "maxValue": 25}}}
+    html = '<script type="application/ld+json">' + json.dumps({"@graph": [job]}) + '</script>'
+    assert json.loads(html_document(html)["text"])["@graph"] == [job]
 
 
 def test_fixed_hourly_rate_recovers_units(api, monkeypatch):
@@ -252,6 +304,56 @@ def test_import_enriches_existing_education(api, monkeypatch):
     assert (updated["degree"], updated["grade"]) == ("BASc", "A")
     assert (course["id"], course["grade"]) == (education["courses"][0]["id"], "A+")
     assert upload(client, "/api/profile/import").json["changes"] == []
+
+
+def test_master_resume_replaces_sections_and_preserves_heading(api, monkeypatch):
+    client, adapter, other = api
+    client.patch("/api/profile", json={"first_name": "Original", "headline": "Engineer",
+                                      "summary": "My summary", "github_url": "https://github.com/example"})
+    photo = (Path(__file__).parent / "fixtures/headshot.heic").read_bytes()
+    assert upload(client, "/api/profile/headshot", "photo.heic", photo).status_code == 200
+    education = client.post("/api/profile/educations", json={
+        "institution": "Old school", "courses": [{"name": "Old course"}],
+    }).json
+    for section, fields in {
+        "awards": {"title": "Scholarship", "education_ids": [education["id"]]},
+        "skills": {"name": "Python", "notes": "Old notes"},
+        "projects": {"name": "Old project", "lines": [{"content": "Old bullet"}]},
+        "experiences": {"organization_name": "Old employer"},
+        "certifications": {"name": "Old credential"}, "publications": {"title": "Old paper"},
+        "competitions": {"name": "Old event"}, "extracurriculars": {"name": "Old club"},
+        "languages": {"name": "German"}, "links": {"url": "https://example.com"},
+        "custom_sections": {"title": "Old section"},
+    }.items():
+        assert client.post("/api/profile/" + section, json=fields).status_code == 201
+    client.post("/api/profile/skills", json={"name": "Python"}, headers=other)
+    before = client.get("/api/profile").json
+    changes = [change("basics", first_name="Different"), change("skills", name="Python", proficiency=4)]
+    monkeypatch.setattr(adapter, "generate", lambda *args: json.dumps({"changes": changes}))
+    result = upload(client, "/api/profile/import", mode="replace")
+    assert result.status_code == 200, result.json
+    after = client.get("/api/profile").json
+    assert after == result.json["profile"]
+    for key, value in before.items():
+        if key == "skills":
+            (skill,) = after[key]
+            assert (skill["name"], skill["proficiency"], skill["notes"]) == ("Python", 4, None)
+        elif isinstance(value, list):
+            assert after[key] == []
+        else:
+            assert after[key] == value
+    assert client.get("/api/profile/headshot").status_code == 200
+    assert client.get("/api/profile", headers=other).json["skills"][0]["name"] == "Python"
+
+
+def test_failed_master_resume_preserves_original_sections(api, monkeypatch):
+    client, adapter, _ = api
+    client.post("/api/profile/projects", json={"name": "Keep me", "lines": [{"content": "Original"}]})
+    before = client.get("/api/profile").json
+    for changes in ([], [change("skills", name="Python"), change("projects", role="Missing name")]):
+        monkeypatch.setattr(adapter, "generate", lambda *args: json.dumps({"changes": changes}))
+        assert upload(client, "/api/profile/import", mode="replace").status_code == 422
+        assert client.get("/api/profile").json == before
 
 
 def test_profile_failure_is_atomic(api, monkeypatch):

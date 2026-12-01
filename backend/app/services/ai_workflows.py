@@ -11,6 +11,7 @@ from app.schemas.ai import JobPosting, ProfileChanges, ResumeSelection
 from app.schemas.profile import ProfileResponse, UserFields
 from app.schemas.resume import ResumeDraft
 from app.services.ai_gateway import generate
+from app.services.public_posting import hiring_target_range
 from flask import abort
 from pydantic import ValidationError
 
@@ -38,6 +39,9 @@ def parse_job(document):
         description: a short factual summary of the role, team and product.
         Look for the posting's base pay in the header and footer, Hiring Target Min/Max, salary tables,
         compensation metadata and JobPosting.baseSalary (value, minValue, maxValue, unitText, currency).
+        Prefer the employer's labeled hiring target for this requisition when sources disagree. An all-zero
+        structured salary is a placeholder unless the posting explicitly says the role is unpaid. If no
+        actual pay is given, return null for both amounts, currency and period.
         Fill salary_min and salary_max with the stated numbers. For one fixed rate set both to that rate.
         For "from" or "up to" fill only the stated bound. Record salary_period as hour for /Hr., hourly or
         per hour, or year for /Yr., annual or per annum. Preserve the original rate without annualizing.
@@ -82,28 +86,6 @@ def parse_job(document):
     ):
         abort(422, "The posting contains an invalid salary range.")
     return checked.model_dump(mode="json") | {"status": "pending"}
-
-
-# Some boards publish the two pay bounds as separate header fields outside the job description.
-_TARGET_RATE = re.compile(
-    r"\bHiring\s+Target\s+(Min|Max)\s*:?\s*(CAD|USD|EUR)\s*[$€]?\s*"
-    r"(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*/\s*(Yr|Year|Hr|Hour)\b", re.I,
-)
-
-
-def hiring_target_range(text):
-    rates = {}
-    for bound, currency, amount, period in _TARGET_RATE.findall(text):
-        key = "salary_" + bound.lower()
-        rate = (amount.replace(",", ""), currency.upper(), "year" if period.lower().startswith("y") else "hour")
-        if key in rates and rates[key] != rate:
-            return {}
-        rates[key] = rate
-    if len(rates) != 2 or rates["salary_min"][1:] != rates["salary_max"][1:]:
-        return {}
-    minimum, currency, period = rates["salary_min"]
-    return {"salary_min": minimum, "salary_max": rates["salary_max"][0],
-            "salary_currency": currency, "salary_period": period}
 
 
 _MONEY_RATE = re.compile(
@@ -186,24 +168,44 @@ def snapshot(user):
     return ProfileResponse.model_validate(user).model_dump(mode="json")
 
 
-def import_profile(user, document):
+def import_profile(user, document, *, replace=False):
     owner = user.id
     before = snapshot(user)
     db.session.remove()
-    plan = generate(
-        "Compare the resume against every current profile section. Return only missing facts. Match existing entries by identity, including equivalent wording. Set existing_id to their supplied id, or null for basics and genuinely new entries. Supply identifying fields for new entries. Other unknown or unchanged fields are null. Add distinct achievement lines and courses. Use only existing owned IDs for award links. Do not infer precise dates or ratings. Return an empty list when nothing is missing.",
-        {"profile": {key: value for key, value in before.items() if key != "headshot_key"}},
-        ProfileChanges,
-        document,
-    )
+    if replace:
+        instructions = (
+            "Extract the complete contents of every supported profile section from this master resume. "
+            "Skip basic information and the header. Include all distinct entries, achievement lines, "
+            "courses, additional links and custom sections. Supply identifying fields for each entry. "
+            "Set existing_id to null and leave award link IDs empty. Use null for unknown details. "
+            "Do not infer precise dates or ratings."
+        )
+        context = {}
+    else:
+        instructions = "Compare the resume against every current profile section. Return only missing facts. Match existing entries by identity, including equivalent wording. Set existing_id to their supplied id, or null for basics and genuinely new entries. Supply identifying fields for new entries. Other unknown or unchanged fields are null. Add distinct achievement lines and courses. Use only existing owned IDs for award links. Do not infer precise dates or ratings. Return an empty list when nothing is missing."
+        context = {"profile": {key: value for key, value in before.items() if key != "headshot_key"}}
+    plan = generate(instructions, context, ProfileChanges, document)
     user = db.session.scalar(db.select(User).where(User.id == owner).with_for_update())
     if user is None or before != snapshot(user):
         abort(
             409,
             "Your profile changed during import. Import again against the updated profile.",
         )
+    changes = plan.changes
+    if replace:
+        changes = [change for change in changes if change.section != "basics"]
+        if not changes:
+            abort(422, "No profile entries were found in this resume. Your profile was kept.")
+        for change in changes:
+            if change.existing_id is not None or (
+                change.section == "awards" and (change.values.education_ids or change.values.competition_ids)
+            ):
+                abort(422, "The imported data contains an unexpected profile reference.")
+        for section in SECTIONS:
+            getattr(user, section).clear()
+        db.session.flush()
     applied = []
-    for change in plan.changes:
+    for change in changes:
         section = change.section
         incoming = change.values.model_dump(mode="json", exclude_none=True)
         if section == "basics":

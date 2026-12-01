@@ -52,7 +52,8 @@
 .application-flow .application-identity { grid-template-columns:repeat(2,minmax(0,1fr)); }
 @media(max-width:36rem) { .application-flow .application-identity { grid-template-columns:1fr; } }
 
-.salary-range { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:inherit; }
+.salary-range { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:inherit; }
+@media(max-width:44rem) { .salary-range { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 
 .posting-import { margin:.8rem 0; padding:.7rem .9rem; border:1px solid var(--color-border); border-left:3px solid var(--color-primary); border-radius:.5rem; background:var(--color-surface-muted); }
 .posting-import summary { cursor:pointer; color:var(--color-text); font-weight:650; }

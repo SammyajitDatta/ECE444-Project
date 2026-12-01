@@ -61,20 +61,27 @@ def generate_topic(load_locked, topic, company, position):
     if (company, position) != (row.job.company_name_raw, row.job.title):
         abort(409, "The application changed. Reload it before researching.")
     entry = (row.research or {}).get(topic, {})
+    if topic == "contacts" and entry.get("result"):
+        return public_entry(entry)
     if topic != "contacts" and entry.get("result") and not public_entry(entry)["outdated"]:
         abort(409, "Research is already saved for this company and position.")
     if public_entry(entry)["pending"]:
         abort(409, "Research is already in progress.")
     token = uuid4().hex
     context = research_context(row.job)
+    if topic == "contacts":
+        # Reserve the single lookup before calling the provider, even if a worker later exits.
+        entry = {"version": RESEARCH_VERSION, "result": {
+            "company": company, "position": position, "hiring": [], "general": [],
+            "status": {"hiring": "error", "general": "error"},
+        }}
     # Commit before the network call so other topics and application edits can proceed.
     lease_seconds = SEARCH_SECONDS + 5 if topic == "contacts" else 180
     store_entry(row, topic, {**entry, "token": token, "expires": time() + lease_seconds})
     try:
         repository = current_app.extensions["ai_repository"]
         if topic == "contacts":
-            previous = None if public_entry(entry)["outdated"] else entry.get("result")
-            result = search_contacts(repository, context, previous)
+            result = search_contacts(repository, context)
         else:
             result = repository.research(TOPICS[topic], context)
     except Exception:

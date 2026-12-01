@@ -113,6 +113,66 @@ def fetch_page(url, accept, content_types):
     abort(422, "The job posting redirected too many times. Upload a saved copy.")
 
 
+# Some boards publish the two pay bounds as separate header fields outside the job description.
+_TARGET_RATE = re.compile(
+    r"\bHiring\s+Target\s+(Min|Max)\s*:?\s*(CAD|USD|EUR)\s*[$€]?\s*"
+    r"(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*/\s*(Yr|Year|Hr|Hour)\b", re.I,
+)
+
+
+def hiring_target_range(text):
+    rates = {}
+    for bound, currency, amount, period in _TARGET_RATE.findall(text):
+        key = "salary_" + bound.lower()
+        rate = (amount.replace(",", ""), currency.upper(), "year" if period.lower().startswith("y") else "hour")
+        if key in rates and rates[key] != rate:
+            return {}
+        rates[key] = rate
+    if len(rates) != 2 or rates["salary_min"][1:] != rates["salary_max"][1:]:
+        return {}
+    minimum, currency, period = rates["salary_min"]
+    return {"salary_min": minimum, "salary_max": rates["salary_max"][0],
+            "salary_currency": currency, "salary_period": period}
+
+
+def amd_record_pay(record, job_id):
+    if not isinstance(record, dict):
+        return ""
+    identifiers = (str(record.get(key, "")) for key in ("req_id", "id", "slug", "reference_number"))
+    if not any(re.fullmatch(r"(?:\d{4}-)?" + job_id, value) for value in identifiers):
+        return ""
+
+    # AMD maps tags5/6 to the displayed hiring targets. Other numbered tags can hold a different band.
+    targets = []
+    for key, label in (("tags5", "Min"), ("tags6", "Max")):
+        values = record.get(key, [])
+        if isinstance(values, str):
+            values = [values]
+        if isinstance(values, list):
+            targets.extend(f"Hiring Target {label}: {v}" for v in values if isinstance(v, str))
+    evidence = "\n".join(targets)
+    if hiring_target_range(evidence):
+        return evidence
+
+    fields = {key: value for key, value in record.items() if re.search(
+        r"salary|compensation|hiring.?target|custom.?field|pay.?range", key, re.I
+    )}
+    supplemental = json.dumps(fields, ensure_ascii=False) if fields else ""
+    return "\n".join(filter(None, (evidence, supplemental)))[:16000]
+
+
+def amd_embedded_pay(raw, job_id):
+    match = re.search(r"<script\b[^>]*>\s*window\.jobDescriptionConfig\s*=\s*", raw, re.I)
+    if match:
+        try:
+            config, _ = json.JSONDecoder().raw_decode(raw, match.end())
+            if isinstance(config, dict):
+                return amd_record_pay(config.get("job"), job_id)
+        except (ValueError, RecursionError):
+            pass
+    return ""
+
+
 def amd_pay_metadata(url, job_id):
     # The career site can render its header from the requisition's public JSON record.
     try:
@@ -124,18 +184,7 @@ def amd_pay_metadata(url, job_id):
             record = record.get("job", record)
         if isinstance(record, dict):
             record = record.get("data", record)
-        if not isinstance(record, dict):
-            return ""
-        identifiers = [str(record.get(key, "")) for key in ("req_id", "id", "slug", "reference_number")]
-        if not any(re.fullmatch(r"(?:\d{4}-)?" + job_id, value) for value in identifiers):
-            return ""
-        fields = {key: value for key, value in record.items() if re.search(
-            r"salary|compensation|hiring.?target|custom.?field|pay.?range", key, re.I
-        )}
-        if fields:
-            evidence = json.dumps(fields, ensure_ascii=False)
-            if len(evidence) <= 16000:
-                return evidence
+        return amd_record_pay(record, job_id)
     except (HTTPException, ValueError, RecursionError):
         pass  # The original posting is still usable when the supplementary feed is unavailable.
     return ""
@@ -146,11 +195,12 @@ def fetch_posting(url):
     document = html_document(raw)
     parsed = urlsplit(url)
     job = re.fullmatch(r"/(?:careers-home/)?jobs/(\d+)/?", parsed.path)
-    if parsed.hostname == "careers.amd.com" and job and not re.search(
-        r"(?:CAD|USD|EUR)\s*[$€]?\s*[\d,.]+\s*/(?:yr|hr|year|hour)", document["text"], re.I
-    ):
+    if parsed.hostname == "careers.amd.com" and job and not hiring_target_range(document["text"].replace("**", "")):
         job_id = job[1]
-        metadata = amd_pay_metadata(f"https://careers.amd.com/api/jobs/{job_id}?lang=en-us", job_id)
-        if metadata and len(document["text"]) + len(metadata) + 32 <= 160000:
-            document["text"] += "\nPosting metadata:\n" + metadata
+        metadata = amd_embedded_pay(raw, job_id)
+        if not hiring_target_range(metadata):
+            feed = amd_pay_metadata(f"https://careers.amd.com/api/jobs/{job_id}?lang=en-us", job_id)
+            metadata = feed or metadata
+        if metadata:
+            document["text"] = (metadata + "\n\n" + document["text"])[:160000]
     return document, url

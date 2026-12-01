@@ -11,7 +11,7 @@ from app.services.ai_workflows import (
     parse_job,
 )
 from app.routes.application_routes import owned, payload
-from app.services.outreach import edit_outreach, generate_outreach, refresh_recipient
+from app.services.outreach import edit_outreach, generate_outreach, refresh_recipient, template_outreach
 from app.services.public_posting import fetch_posting
 from flask import abort, g, jsonify, request
 from pydantic import ValidationError
@@ -37,7 +37,11 @@ def parse_job_upload():
 
 @profile_bp.post("/import")
 def import_resume_upload():
-    return jsonify(import_profile(g.user, uploaded_document()))
+    document = uploaded_document()
+    mode = request.form.get("mode", "merge")
+    if mode not in {"merge", "replace"}:
+        abort(400, "Choose a valid profile import mode.")
+    return jsonify(import_profile(g.user, document, replace=mode == "replace"))
 
 
 @tracking.post("/ai/resume")
@@ -66,6 +70,11 @@ def application_outreach(app_id, kind):
 @tracking.patch("/applications/<int:app_id>/outreach/<kind>")
 def edit_application_outreach(app_id, kind):
     return jsonify(edit_outreach(owned(app_id, lock=True), kind, payload(DraftEdit)))
+
+
+@tracking.post("/applications/<int:app_id>/outreach/<kind>/template")
+def application_outreach_template(app_id, kind):
+    return jsonify(template_outreach(owned(app_id, lock=True), kind, payload(OutreachRequest))), 201
 
 
 @tracking.patch("/applications/<int:app_id>/outreach/<kind>/recipient")
