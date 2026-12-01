@@ -20,9 +20,10 @@ class JobPosting(Output):
     employment_type: str | None
     salary_min: float | None
     salary_max: float | None
-    required_skills: list[str]
-    preferred_skills: list[str]
-    perks: list[str]
+    responsibilities: str | None
+    requirements_text: str | None
+    preferred_qualifications: str | None
+    benefits: str | None
 
 
 def change_type(section, contract):

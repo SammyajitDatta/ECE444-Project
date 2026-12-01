@@ -328,21 +328,28 @@ def seed_applications(user):
             salary_max=salary + random.randint(10, 30) * 1000,
             salary_currency="CAD",
             salary_period="year",
-            required_skills=random.sample(
-                ["Python", "SQL", "React", "TypeScript", "Linux"], 3
-            ),
-            preferred_skills=random.sample(["AWS", "Docker", "Redis", "Terraform"], 2),
-            perks=random.sample(
-                [
-                    "Learning budget",
-                    "Flexible hours",
-                    "Dental coverage",
-                    "Transit subsidy",
-                ],
-                2,
+            requirements_text="Experience with "
+            + ", ".join(
+                random.sample(["Python", "SQL", "React", "TypeScript", "Linux"], 3)
+            )
+            + ".",
+            preferred_qualifications="Familiarity with "
+            + " and ".join(random.sample(["AWS", "Docker", "Redis", "Terraform"], 2))
+            + ".",
+            benefits="\n".join(
+                "- " + benefit
+                for benefit in random.sample(
+                    [
+                        "Learning budget",
+                        "Flexible hours",
+                        "Dental coverage",
+                        "Transit subsidy",
+                    ],
+                    2,
+                )
             ),
             description=f"Join the {company} team as a {title}. Own a feature from design through release.",
-            requirements_text="Collaborate across teams and write readable, tested code.",
+            responsibilities="Collaborate across teams and write readable, tested code.",
         )
         offer = status in {"offer", "accepted"} or notes.startswith(
             "Declined the offer"

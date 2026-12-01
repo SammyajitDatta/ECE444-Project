@@ -24,3 +24,37 @@ class Resume(TimestampMixin, db.Model):
         "version_id_col": revision,
         "version_id_generator": False,
     }
+
+
+class ApplicationResume(db.Model):
+    __tablename__ = "application_resumes"
+    application_id = db.Column(
+        db.BigInteger,
+        db.ForeignKey("job_applications.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    resume_id = db.Column(
+        db.String(36),
+        db.ForeignKey("resumes.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+    )
+    application = db.relationship("JobApplication")
+
+
+class ResumeExport(db.Model):
+    __tablename__ = "resume_exports"
+    document_id = db.Column(
+        db.BigInteger,
+        db.ForeignKey("documents.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    resume_id = db.Column(
+        db.String(36),
+        db.ForeignKey("resumes.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    document = db.relationship(
+        "Document", backref=db.backref("export_record", uselist=False, lazy="joined")
+    )

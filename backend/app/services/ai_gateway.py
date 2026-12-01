@@ -23,16 +23,45 @@ class PostingHTML(HTMLParser):
             return
         if not self.hidden and tag in {"script", "style", "template", "noscript"}:
             self.hidden = tag
-        if not self.hidden and tag == "a":
-            self.parts.append(dict(attrs).get("href") or "")
+        if self.hidden:
+            return
+        if tag in {"br", "p", "div", "section", "article", "tr"}:
+            self.parts.append("\n")
+        elif tag == "li":
+            self.parts.append("\n- ")
+        elif tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+            self.parts.append("\n" + "#" * int(tag[1]) + " ")
+        elif tag in {"strong", "b", "em", "i"}:
+            self.parts.append("**" if tag in {"strong", "b"} else "*")
+        elif tag in {"td", "th"}:
+            self.parts.append(" ")
+        elif tag == "a" and (href := dict(attrs).get("href")):
+            self.parts.append(" " + href + " ")
 
     def handle_endtag(self, tag):
         if tag == self.hidden:
             self.hidden = None
+        if not self.hidden and tag in {"strong", "b", "em", "i"}:
+            self.parts.append("**" if tag in {"strong", "b"} else "*")
+        if not self.hidden and tag in {
+            "p",
+            "li",
+            "div",
+            "section",
+            "tr",
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+            "script",
+        }:
+            self.parts.append("\n")
 
     def handle_data(self, data):
-        if not self.hidden and data.strip():
-            self.parts.append(data.strip())
+        if not self.hidden:
+            self.parts.append(data)
 
 
 def read_document(upload):
@@ -72,7 +101,7 @@ def html_document(text):
         parser.close()
     except (ValueError, AssertionError):
         abort(422, "The HTML could not be read. Try a text or PDF copy.")
-    return text_document("\n".join(parser.parts))
+    return text_document("".join(parser.parts).strip())
 
 
 def text_document(text):

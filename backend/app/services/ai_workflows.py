@@ -2,7 +2,7 @@ from uuid import uuid4
 
 from app.extensions import db
 from app.models import User
-from app.models.resume import Resume
+from app.models.resume import ApplicationResume, Resume
 from app.routes.application_routes import ApplicationFields, owned
 from app.routes.profile_routes import SECTIONS, apply_fields
 from app.schemas.ai import JobPosting, ProfileChanges, ResumeSelection
@@ -30,7 +30,20 @@ IDENTITY = {
 
 def parse_job(document):
     posting = generate(
-        "Extract every available field for the job application form. Keep the job description and responsibilities, distinguish required and preferred skills, and preserve salary period and currency in the description. Use null or empty lists for absent facts.",
+        """Extract the job details and categorize the employer's posting into five editable text sections.
+        Read the entire supplied posting, including prose, bullets, tables and structured job data. Headings
+        vary: use both the wording and the surrounding heading to decide where each passage belongs.
+        description: company and role overview, team, mission, and relevant context including salary period/currency.
+        responsibilities: work the hire will perform, deliverables, and everyday duties.
+        requirements_text: mandatory qualifications, credentials, experience, eligibility, and stated prerequisites.
+        Academic credentials belong here unless explicitly preferred. Preserve AND/OR alternatives and thresholds.
+        preferred_qualifications: explicitly preferred or desirable experience, nice-to-haves, or bonus qualifications.
+        benefits: concrete employer-provided benefits or perks actually described anywhere in the supplied posting.
+        A bare benefits link or generic invitation to learn more is insufficient; use null if no benefit is specified.
+        Keep the original language and complete statements, meaningful subheadings, paragraph breaks, and list order.
+        Use simple Markdown for bullets, emphasis, and subheadings. Do not reduce qualifications to skill tags.
+        Place each passage once. Keep ambiguous uncategorized role details in description. Skip navigation,
+        duplicate structured data, and boilerplate. Return null for absent fields. Never invent details.""",
         {},
         JobPosting,
         document,
@@ -312,7 +325,25 @@ def build_resume(user, app_id=None, style="academic"):
 
 def generate_resume(user, app_id):
     owner = user.id
+
+    def current_resume(lock=False):
+        application = owned(app_id, lock)
+        if application.status != "pending" or application.resume_document_id:
+            abort(409, "Open the attached resume from the application.")
+        context = db.session.get(ApplicationResume, app_id)
+        if context:
+            existing = db.session.get(Resume, context.resume_id)
+            return {
+                "id": existing.id,
+                "revision": existing.revision,
+                "draft": existing.draft,
+            }
+
+    if existing := current_resume():
+        return existing
     draft = build_resume(user, app_id)
+    if existing := current_resume(lock=True):
+        return existing
     row = Resume(
         id=str(uuid4()),
         user_id=owner,
@@ -321,5 +352,7 @@ def generate_resume(user, app_id):
         draft=draft.model_dump(),
     )
     db.session.add(row)
+    db.session.flush()
+    db.session.add(ApplicationResume(application_id=app_id, resume_id=row.id))
     db.session.commit()
     return {"id": row.id, "revision": row.revision, "draft": row.draft}

@@ -1,13 +1,10 @@
-import { Fragment } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import AiDocumentImport from '../../components/AiDocumentImport.jsx'
+import { documentTypes as types } from '../Jobs/components/ApplicationDocuments.jsx'
 import JobFields from '../Jobs/components/JobFields.jsx'
 import { mergePosting } from '../Jobs/components/mergePosting.js'
-import { listFields } from '../Jobs/components/listFields.js'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { authenticatedClient } from '../../api/profile.js'
-
-const types = { resume: 'Resume', cover_letter: 'Cover letter', transcript: 'Transcript' }
 
 function DocumentRow({ doc, api, onRename }) {
   const [editing, setEditing] = useState(false)
@@ -43,7 +40,7 @@ function DocumentRow({ doc, api, onRename }) {
       <button disabled={busy}>Save name</button>
       <button type="button" disabled={busy} onClick={() => setEditing(false)}>Cancel</button>
     </form> : <div><strong>{doc.title || doc.original_filename}</strong><small>{types[doc.document_type] || doc.document_type} · {doc.original_filename}</small></div>}
-    <div className="entry-controls">{!editing && <button disabled={busy} onClick={() => setEditing(true)}>Rename</button>}
+    <div className="entry-controls">{doc.source_resume_id && <Link to={'/resumes/' + doc.source_resume_id}>Open builder</Link>}{!editing && <button disabled={busy} onClick={() => setEditing(true)}>Rename</button>}
       <button disabled={busy} onClick={download}>Download</button></div>
     {error && <p className="auth-error" role="alert">{error}</p>}
   </li>
@@ -61,7 +58,6 @@ export default function TrackingPage({ token, application = false }) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
-  const [today] = useState(() => new Date(Date.now() - new Date().getTimezoneOffset()*60000).toISOString().slice(0,10))
   const [formVersion, setFormVersion] = useState(0)
   const [posting, setPosting] = useState({})
   const [applicationStatus, setApplicationStatus] = useState('pending')
@@ -96,11 +92,11 @@ export default function TrackingPage({ token, application = false }) {
     const form = event.currentTarget
     const body = new FormData(form)
     const generate = event.nativeEvent.submitter?.value === 'generate'
-    if (generate) { body.set('status', 'pending'); body.delete('applied_date') }
-    for (const name of Object.keys(listFields)) {
-      const values = body.getAll(name).map(value => value.trim()).filter(Boolean)
-      body.delete(name)
-      values.forEach(value => body.append(name,value))
+    if (application) {
+      for (const key of ['applied_at','follow_up_at']) {
+        if (body.get(key)) body.set(key,new Date(body.get(key)).toISOString())
+        else body.delete(key)
+      }
     }
     for (const kind of Object.keys(types)) {
       if (body.get(kind) instanceof File && !body.get(kind).name) body.delete(kind)
@@ -125,40 +121,27 @@ export default function TrackingPage({ token, application = false }) {
   const filtered = docs.filter(doc => [doc.title, doc.original_filename, types[doc.document_type] || doc.document_type]
     .some(value => value?.toLowerCase().includes(query.trim().toLowerCase())))
   return <main className="workspace"><h1>{application ? 'Add application' : 'Documents'}</h1>
-    <section className="editor-card"><div className="section-heading"><h2>{application ? 'Job details' : 'Upload a document'}</h2></div>
-      {application && <AiDocumentImport allowUrl label="Job posting (HTML, text, or PDF)" action="Fill job details"
+    <section className={"editor-card" + (application ? " application-flow" : "")}><div className="section-heading"><h2>{application ? 'Application details' : 'Upload a document'}</h2>{application && <button className="primary-action" form="tracking-form" disabled={busy}>Add application</button>}</div>
+      {application && <details className="posting-import"><summary>Import job posting</summary><AiDocumentImport allowUrl label="Job posting (HTML, text, or PDF)" action="Fill job details"
         disabled={busy} onBusy={setBusy} importFile={async data => {
           const current = new FormData(jobForm.current)
           const job = await api('/ai/job', 'POST', data)
-          setPosting(mergePosting(current, job))
+          setPosting(mergePosting(current, { ...job, source_url: job.source_url || data.url }))
           setFormVersion(v => v + 1)
           companyVersion.current++
           setCompanyNote('')
           setNotice('Review the job details before saving.')
-        }}/>}
-      <form ref={jobForm} onSubmit={submit}><fieldset className="editor-fields" disabled={busy}>
-        {application ? <><Fragment key={formVersion}>
-          <label><span>Company <small className="required-label">Required</small></span><input name="company" defaultValue={posting.company || ''} required maxLength={220} onKeyDown={matchCompany}
-            onChange={() => { companyVersion.current++; setCompanyNote('') }} /><small role="status">{companyNote || 'Press Enter to check the company directory.'}</small></label>
-          <label><span>Position <small className="required-label">Required</small></span><input name="position" defaultValue={posting.position || ''} required maxLength={220} /></label>
-          <label>Location <input name="location" defaultValue={posting.location || ''} maxLength={220} /></label>
-          <label>Job posting URL <input type="url" name="source_url" defaultValue={posting.source_url || ''} /></label>
-          <label>Status<select name="status" value={applicationStatus} onChange={e => setApplicationStatus(e.target.value)}>
-            <option value="pending">Pending</option><option value="applied">Applied</option></select></label>
-          {applicationStatus === 'applied' && <label>Date applied<input type="date" name="applied_date" defaultValue={posting.applied_date ?? today} /></label>}
-          <JobFields job={posting}/>
-          <label className="wide">Job description <textarea name="description" defaultValue={posting.description || ''} rows={3} /></label></Fragment>
-          <h3 className="field-group">Application documents</h3>
-          {Object.entries(types).map(([kind, label]) => <label key={kind}><span>{label} <small>Optional PDF</small></span><input type="file" name={kind} accept=".pdf,application/pdf" /></label>)}
-        </> : <>
+        }}/></details>}
+      <form id="tracking-form" ref={jobForm} onSubmit={submit}>
+        {application ? <JobFields job={posting} status={applicationStatus} onStatus={setApplicationStatus} busy={busy} api={api} version={formVersion}
+          companyProps={{onKeyDown:matchCompany, title:'Press Enter to check the company directory', onChange:()=>{companyVersion.current++;setCompanyNote('')}}}
+          companyNote={companyNote}/> : <fieldset className="editor-fields" disabled={busy}>
           <label>Document name <input name="title" required maxLength={220} /></label>
           <label>Document type <select name="document_type">{Object.entries(types).map(([kind,label]) => <option key={kind} value={kind}>{label}</option>)}</select></label>
           <label className="wide">PDF file <input type="file" name="file" required accept=".pdf,application/pdf" /></label>
-        </>}
-      </fieldset><small className="field-note">PDF uploads up to 20 MiB each.</small>
+        </fieldset>}{!application && <small className="field-note">PDF uploads up to 20 MiB each.</small>}
       {error && <p role="alert" className="auth-error">{error}</p>}
-      <div className="editor-actions"><button className="primary-action" disabled={busy || loading}>{busy ? 'Saving…' : application ? 'Add application' : 'Upload document'}</button>
-        {application && <button type="submit" value="generate" disabled={busy || loading}>Save as pending and generate resume</button>}</div>
+      {!application && <div className="editor-actions"><button className="primary-action" disabled={busy || loading}>Upload document</button></div>}
       </form>{notice && <p className="success" role="status">{notice}</p>}
     </section>
     {!application && <section className="editor-card tracking-list">

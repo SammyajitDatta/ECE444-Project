@@ -104,19 +104,18 @@ export default function ProfilePage({ token, onUserChange, onExpired }) {
   }
   if (!Object.hasOwn(sections, section)) return <Navigate to="/profile" replace />
   return <main className="workspace"><h1>Your profile</h1>
-    <details className="editor-card profile-import"><summary>Import resume data</summary>
-    <p>Upload a resume to add missing profile details. Existing entries are kept.</p>
-    <AiDocumentImport label="Resume or master resume" action="Import missing profile details" disabled={!profile}
+    <details className="editor-card profile-import"><summary>Upload existing resume or master resume</summary>
+    <AiDocumentImport label="Resume file" action="Import to profile" disabled={!profile}
       importFile={async data => {
         const result = await mutate('/import', 'POST', data)
         setProfile(result.profile)
         onUserChange(result.profile)
         setImportVersion(v => v + 1)
         setImportMessage(result.changes.length
-          ? 'Updated profile entries: ' + result.changes.map(change => sections[change.section].singular || 'Personal details').join(', ')
+          ? 'Profile updated.'
           : 'Your profile already includes these details.')
-      }}/></details>
-    {importMessage && <p role="status">{importMessage}</p>}
+      }}/>
+    {importMessage && <small role="status">{importMessage}</small>}</details>
     <div className="profile-layout"><nav className="section-nav" aria-label="Profile sections">{Object.entries(sections).map(([key, { label }]) =>
       <NavLink key={key} end to={key === 'basics' ? '/profile' : '/profile/' + key}>{label}</NavLink>
     )}</nav>

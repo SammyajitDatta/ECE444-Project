@@ -5,6 +5,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from flask import Flask, jsonify
 from flask_cors import CORS
+from sqlalchemy import text
 
 from app.extensions import db, jwt
 from app.repos.ai_repository import create_ai_repository
@@ -83,10 +84,13 @@ def create_app() -> Flask:
                     END $$;
                 """
                 )
-                for column in ("required_skills", "preferred_skills", "perks"):
-                    connection.exec_driver_sql(
-                        f"ALTER TABLE jobs ADD COLUMN IF NOT EXISTS {column} JSON NOT NULL DEFAULT '[]'::json"
-                    )
+                connection.exec_driver_sql(
+                    "INSERT INTO resume_exports (document_id, resume_id) "
+                    "SELECT document_id, id FROM resumes WHERE document_id IS NOT NULL "
+                    "ON CONFLICT (document_id) DO NOTHING"
+                )
+                migration = env_path.parent / "migrations" / "20261201_job_posting_sections.sql"
+                connection.execute(text(migration.read_text(encoding="utf-8")))
 
     from app.routes import ai_routes, resume_routes  # noqa: F401 - attach routes to the blueprints
     from app.routes.application_routes import tracking

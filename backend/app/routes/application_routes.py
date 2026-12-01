@@ -1,12 +1,8 @@
+import json
 from datetime import UTC
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from app.extensions import db
-from app.models import ApplicationStatusHistory, Interview, Job, JobApplication
-from app.models.common import utcnow
-from app.routes.tracking_routes import application_json, resolve_company, tracking
-from app.schemas.job_extras import JobExtras, apply_job_extras
 from flask import abort, g, jsonify, request
 from pydantic import (
     AwareDatetime,
@@ -19,19 +15,23 @@ from pydantic import (
 from sqlalchemy import or_
 from sqlalchemy.orm import joinedload
 
-Status = Literal[
-    "pending",
-    "draft",
-    "applied",
-    "screening",
-    "interviewing",
-    "assessment",
-    "offer",
-    "accepted",
-    "rejected",
-    "withdrawn",
-    "closed",
-]
+from app.extensions import db
+from app.models import ApplicationStatusHistory, Interview, Job, JobApplication
+from app.models.common import utcnow
+from app.models.resume import ApplicationResume
+from app.routes.tracking_routes import (
+    TYPES,
+    application_json,
+    attach_document,
+    pdf_upload,
+    resolve_company,
+    save_document,
+    storage_transaction,
+    tracking,
+    unique_title,
+)
+from app.schemas.job_extras import JobExtras, Status, apply_job_extras
+
 Name = Annotated[str, Field(min_length=1, max_length=220)]
 
 
@@ -196,9 +196,22 @@ def application_page():
 
 @tracking.route("/applications/<int:app_id>", methods=["GET", "PATCH"])
 def application_detail(app_id):
-    row = owned(app_id, request.method == "PATCH")
-    if request.method == "PATCH":
+    if request.method == "GET":
+        return jsonify(detail(owned(app_id)))
+    if request.is_json:
         values = payload(ApplicationFields).model_dump(exclude_unset=True)
+    else:
+        try:
+            values = ApplicationFields.model_validate(
+                json.loads(request.form["fields"])
+            ).model_dump(exclude_unset=True)
+        except (KeyError, ValueError):
+            abort(400, "Invalid application fields")
+    if set(request.files).difference(TYPES):
+        abort(400, "Unknown attachment type")
+    uploads = {kind: pdf_upload(kind) for kind in request.files}
+    with storage_transaction() as (storage, keys):
+        row = owned(app_id, True)
         status = values.get("status")
         if status in {"draft", "pending"}:
             values["applied_at"] = None
@@ -230,7 +243,22 @@ def application_detail(app_id):
                     )
                     row.last_status_at = utcnow()
                 setattr(row, key, value)
-        db.session.commit()
+        for kind, upload in uploads.items():
+            title = unique_title(
+                f"{row.job.company_name_raw}_{row.job.title}"[: 219 - len(kind)]
+                + "_"
+                + kind
+            )
+            attach_document(row, save_document(kind, title, upload, storage, keys))
+        if (
+            row.status not in {"pending", "draft"}
+            and not row.resume_document_id
+            and db.session.get(ApplicationResume, row.id)
+        ):
+            abort(
+                409,
+                "Complete the resume in the builder or attach a PDF before changing status.",
+            )
     return jsonify(detail(row))
 
 

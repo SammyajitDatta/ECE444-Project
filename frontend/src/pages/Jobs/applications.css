@@ -33,3 +33,29 @@
 .interview-notes { flex:0 0 100%; min-width:0; padding:.65rem .8rem; border-radius:.5rem; background:var(--color-surface-muted); }
 .interview-notes summary { cursor:pointer; font-size:.85rem; font-weight:600; }
 .interview-notes p { margin:.6rem 0 0; white-space:pre-wrap; }
+
+.application-flow .editor-fields { margin:.8rem 0; gap:.65rem 1rem; }
+.attachment-section { margin:.6rem 0 1rem; }
+.attachment-heading,.attachment-actions { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; }
+.attachment-heading { justify-content:space-between; margin-bottom:.45rem; }
+.attachment-heading h2 { font-size:1.05rem; margin:0; }
+.attachment-heading small,.attachment-slot small { color:var(--color-text-muted); }
+.attachment-row { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.55rem; }
+.attachment-slot { display:grid; align-content:start; gap:.4rem; padding:.65rem; border:1px solid var(--color-border); border-radius:.55rem; background:var(--color-background); min-width:0; }
+.attachment-slot strong { font-size:.9rem; }
+.attachment-slot small,.workspace .attachment-name { text-overflow:ellipsis; white-space:nowrap; overflow:hidden; }
+.workspace .attachment-name { background:none; border:none; padding:0; color:var(--color-primary); text-align:left; }
+.attachment-picker { position:relative; border:1px dashed var(--color-border); border-radius:.35rem; padding:.3rem .5rem; font-size:.8rem; cursor:pointer; }
+.attachment-picker:focus-within { outline:2px solid var(--color-focus); }
+.attachment-picker input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; }
+.attachment-actions button,.attachment-actions a { font-size:.8rem; padding:.3rem .5rem; }
+.application-flow .section-heading { justify-content:space-between; }
+@media(max-width:42rem) { .attachment-row { grid-template-columns:1fr; } }
+
+.application-flow .application-identity { grid-template-columns:minmax(0,1fr); }
+
+.salary-range { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:inherit; }
+
+.posting-import { margin:.8rem 0; padding:.7rem .9rem; border:1px solid var(--color-border); border-left:3px solid var(--color-primary); border-radius:.5rem; background:var(--color-primary-surface); }
+.posting-import summary { cursor:pointer; color:var(--color-primary); font-weight:650; }
+.posting-import .document-import { margin-bottom:0; padding-bottom:0; border:0; }

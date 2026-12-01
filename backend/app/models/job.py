@@ -22,15 +22,11 @@ class Job(TimestampMixin, db.Model):
     work_arrangement = db.Column(db.String(40))
     employment_type = db.Column(db.String(60))
     seniority_level = db.Column(db.String(80))
-    required_skills = db.Column(
-        db.JSON, nullable=False, default=list, server_default="[]"
-    )
-    preferred_skills = db.Column(
-        db.JSON, nullable=False, default=list, server_default="[]"
-    )
-    perks = db.Column(db.JSON, nullable=False, default=list, server_default="[]")
     description = db.Column(db.Text)
+    responsibilities = db.Column(db.Text)
     requirements_text = db.Column(db.Text)
+    preferred_qualifications = db.Column(db.Text)
+    benefits = db.Column(db.Text)
     source = db.Column(db.String(100))
     source_url = db.Column(db.Text)
     external_job_id = db.Column(db.String(220))

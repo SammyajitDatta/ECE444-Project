@@ -73,3 +73,4 @@ class ResumeDraft(ResumeFields):
 class SaveResume(ResumeFields):
     revision: Annotated[int, Field(ge=0)]
     draft: ResumeDraft
+    application_id: Annotated[int, Field(gt=0)] | None = None

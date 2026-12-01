@@ -1,13 +1,9 @@
+import { applicationFields, statuses, label, localTime } from './components/applicationFields.js'
 import JobFields from './components/JobFields.jsx'
-import { listFields } from './components/listFields.js'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { authenticatedClient } from '../../api/profile.js'
 import './applications.css'
-
-const statuses = ['pending','applied','screening','interviewing','assessment','offer','accepted','rejected','withdrawn','closed']
-const statusLabels = { rejected: 'Employer declined', withdrawn: 'I declined / withdrew' }
-const label = value => statusLabels[value] || value.replaceAll('_', ' ').replace(/^./, char => char.toUpperCase())
 
 export function ApplicationBoard({ token }) {
   const api = useMemo(() => authenticatedClient(token), [token])
@@ -51,11 +47,6 @@ export function ApplicationBoard({ token }) {
   </main>
 }
 
-const applicationFields = [
-  ['company','Company','text',220], ['position','Position','text',220], ['status','Status',statuses],
-  ['location','Location','text',220], ['source_url','Job posting URL','url'], ['applied_at','Applied on','datetime-local'],
-  ['follow_up_at','Follow up','datetime-local'], ['description','Job description','textarea'], ['notes','Application notes','textarea'],
-]
 const interviewFields = [
   ['title','Interview title','text',220], ['round_number','Round','number'], ['interview_type','Interview type','text',60],
   ['status','Interview status',['scheduled','completed','cancelled','rescheduled','no_show']],
@@ -63,24 +54,16 @@ const interviewFields = [
   ['meeting_url','Meeting link','url'], ['preparation_notes','Preparation notes','textarea'], ['feedback','Feedback','textarea'],
 ]
 
-function localTime(value) {
-  const date = new Date(value)
-  return new Date(date.getTime() - date.getTimezoneOffset()*60000).toISOString().slice(0,16)
-}
-
-function Editor({ fields, record, save, cancel, generate }) {
+function Editor({ fields, record, save, cancel, generate, api }) {
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
+  const [status,setStatus] = useState(record.status)
   const initial = (key,type) => type === 'datetime-local' && record[key] ? localTime(record[key]) : record[key] ?? (Array.isArray(type) ? type[0] : '')
   async function submit(event) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
     const body = {}
     if (fields === applicationFields) {
-      for (const key of Object.keys(listFields)) {
-        const values = data.getAll(key).map(value => value.trim()).filter(Boolean)
-        if (JSON.stringify(values) !== JSON.stringify(record[key] || [])) body[key] = values
-      }
       for (const key of ['employment_type','salary_min','salary_max']) {
         const value = data.get(key) || null
         if (value !== (record[key] ?? null)) body[key] = value
@@ -95,20 +78,28 @@ function Editor({ fields, record, save, cancel, generate }) {
     setError('')
     try {
       const openingResume = event.nativeEvent.submitter?.value === 'generate'
-      if (!openingResume || Object.keys(body).length) await save(body)
+      const files = new FormData()
+      for (const [key, value] of data) {
+        if (value instanceof File && value.name) files.set(key, value)
+      }
+      if (Array.from(files.keys()).length) {
+        files.set('fields', JSON.stringify(body))
+        await save(files)
+      } else if (!openingResume || Object.keys(body).length) await save(body)
       if (openingResume) generate()
     } catch (err) { setError(err.message) }
     finally { setBusy(false) }
   }
-  return <form onSubmit={submit}><fieldset className="editor-fields" disabled={busy}>{fields.map(([key,name,type,maxLength]) => {
+  return <form onSubmit={submit}><div className="section-heading"><h2>{generate ? 'Application details' : 'Interview details'}</h2>
+    <button className="primary-action" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button></div>
+    {error && <p role="alert" className="auth-error">{error}</p>}{generate ? <JobFields job={record} status={status} onStatus={setStatus} busy={busy} api={api}/> :
+      <fieldset className="editor-fields" disabled={busy}>{fields.map(([key,name,type,maxLength]) => {
     const props = { name:key, defaultValue:initial(key,type), required:['title','position','company','status'].includes(key) }
     return <label key={key} className={type === 'textarea' ? 'wide' : ''}><span>{name} {props.required && <small className="required-label">Required</small>}</span>
-      {Array.isArray(type) ? <select {...props}>{type.map(s => <option key={s} value={s}>{label(s)}</option>)}</select> :
+      {Array.isArray(type) ? <select {...props} onChange={key === 'status' ? e => setStatus(e.target.value) : undefined}>{type.map(s => <option key={s} value={s}>{label(s)}</option>)}</select> :
         type === 'textarea' ? <textarea {...props} rows={3}/> : <input {...props} type={type} maxLength={maxLength} min={type === 'number' ? 1 : undefined}/>}</label>
-  })}{fields === applicationFields && <JobFields job={record}/>}</fieldset>{error && <p role="alert" className="auth-error">{error}</p>}
-    <div className="editor-actions"><button className="primary-action" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
-    {generate && <button type="submit" value="generate" disabled={busy}>Generate resume for this job</button>}
-    {cancel && <button type="button" disabled={busy} onClick={cancel}>Cancel</button>}</div></form>
+  })}</fieldset>}
+    {cancel && <div className="editor-actions"><button type="button" disabled={busy} onClick={cancel}>Cancel</button></div>}</form>
 }
 
 export function ApplicationDetail({ token }) {
@@ -141,11 +132,14 @@ function Detail({ token,id }) {
   return <main className="workspace board"><Link to={'/applications?' + params}>← Applications</Link>
     {error ? <p role="alert">{error}</p> : !row ? <p>Loading application…</p> : <>
     <p>{row.company}</p><h1>{row.position}</h1>
-    <section className="editor-card">
+    <section className="editor-card application-flow">
     <div className="entry-controls">{(row.status === 'interviewing' ? ['details','interviews'] : ['details']).map(key =>
       <button key={key} aria-pressed={tab === key} onClick={() => { setTab(key); setEditor(null); setNotice('') }}>{label(key)}</button>)}</div>
     {tab === 'details' ? <Editor key={JSON.stringify(row)} fields={applicationFields} record={row} save={save}
-      generate={() => navigate('/resumes/new?applicationId=' + row.id)}/> : <>
+      api={api} generate={() => {
+        const resume = row.draft_resume_id || row.documents.find(doc => doc.document_type === 'resume')?.source_resume_id
+        navigate(resume ? '/resumes/' + resume : '/resumes/new?applicationId=' + row.id)
+      }}/> : <>
       <ul className="entry-list">{row.interviews.map(item => <li key={item.id}><div><strong>{item.title || 'Interview'}</strong>
         <small>{item.start_at ? new Date(item.start_at).toLocaleString() : 'Time pending'} · {label(item.status)}</small>
         {item.meeting_url && /^https?:\/\//i.test(item.meeting_url) && <a href={item.meeting_url} target="_blank" rel="noreferrer">Meeting link</a>}</div>

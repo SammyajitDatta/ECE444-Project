@@ -1,7 +1,8 @@
-import { useLocation, useNavigate, useParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { authenticatedClient } from '../../api/profile.js'
 import { entry, kinds, move, newDraft, reveal, section, styles, uid } from './draft.js'
+import { renderWord } from './renderWord.js'
 import { renderPdf } from './renderPdf.js'
 import SectionEditor, { Field } from './SectionEditor.jsx'
 import './resume.css'
@@ -26,23 +27,28 @@ function Preview({url}) {
     {url && <iframe key={zoom} title="Resume preview" src={url+'#toolbar=0&navpanes=0&'+fragment}/>}</aside>
 }
 
-function Editor({initial,id,initialRevision,api,profile,close,updated,applicationId,backToJob}) {
+function Editor({initial,id,initialRevision,api,profile,application,canAttach,onSaved,onAttached}) {
+  const applicationId=application?.id
   const [revision,setRevision]=useState(initialRevision)
   const [saved,setSaved]=useState(initialRevision ? initial : null)
   const [draft,setDraft]=useState(initial), [message,status]=useState(''), [err,error]=useState(''), [busy,lock]=useState(false)
-  const [preview,setPreview]=useState(true), [adding,setAdding]=useState(false)
+  const [adding,setAdding]=useState(false)
   const [opened,setOpened]=useState(null)
-  const [pdf,setPdf]=useState(null)
+  const [action,setAction]=useState(canAttach ? 'attach' : 'export')
+  const actions={...(canAttach ? {attach:'Finish & attach'} : {}),download:'Download PDF',word:'Download Word (.docx)',export:'Export to Documents'}
+  const [previewDraft,setPreviewDraft]=useState(initial)
   const [url,setUrl]=useState('')
   const templates=useRef(null)
-  const pending=useRef(false), revisionRendered=useRef(false)
+  const pending=useRef(false)
   const dirty=draft!==(saved || initial)
   const patch=obj=>{status('');setDraft(d=>({...d,...obj}))}
   useEffect(()=>{
     let active=true
-    renderPdf(initial).then(blob=>{if(active && !revisionRendered.current){setPdf(blob);setUrl(URL.createObjectURL(blob))}}).catch(e=>{if(active)error(e.message)})
+    renderPdf(previewDraft).then(blob=>{
+      if(active)setUrl(URL.createObjectURL(blob))
+    }).catch(err=>{if(active)error(err.message)})
     return ()=>{active=false}
-  },[initial])
+  },[previewDraft])
   useEffect(()=>()=>{if(url)URL.revokeObjectURL(url)},[url])
   async function generate() {
     if (pending.current) return
@@ -56,43 +62,49 @@ function Editor({initial,id,initialRevision,api,profile,close,updated,applicatio
       const next = { ...generated, title: draft.title === 'My resume' ? generated.title : draft.title,
         photo: draft.photo, bars: draft.bars, showContact: draft.showContact, contactLabels: draft.contactLabels ?? true }
       let pages
-      const blob = await renderPdf(next, count => { pages = count })
-      revisionRendered.current = true
+      await renderPdf(next, count => { pages = count })
       setDraft(next)
-      setPdf(blob)
-      setUrl(URL.createObjectURL(blob))
+      setPreviewDraft(next)
       setAdding(false)
-      setPreview(true)
       status('Generated ' + pages + (pages === 1 ? ' page.' : ' pages. Review the length.') + ' Review and save.')
     } catch (e) { error(e.message) }
     finally { pending.current = false; lock(false) }
   }
 
-  async function finish(exporting) {
+  async function finish(action='save') {
     if(pending.current)return
     pending.current=true
     lock(true);error('')
     try {
-      if(!exporting){
-        if(!draft.title.trim())throw new Error('Enter a resume name before saving.')
-        const blob=await renderPdf(draft)
-        const result=await api('/resumes/'+id,'PUT',{draft,revision})
-        revisionRendered.current=true
-        setRevision(result.revision);setSaved(draft);setPdf(blob);setUrl(URL.createObjectURL(blob))
-        updated({id,title:draft.title,revision:result.revision})
-        status('Saved')
+      if(!draft.title.trim())throw new Error('Enter a resume name before saving.')
+      if(action==='download' || action==='word'){
+        const word=action==='word'
+        const blob=word ? renderWord(draft) : await renderPdf(draft)
+        const link=document.createElement('a')
+        link.href=URL.createObjectURL(blob)
+        link.download=draft.title.trim().replace(/[<>:"/\\|?*]/g,'_')+(word ? '.docx' : '.pdf')
+        link.click()
+        setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+        status((word ? 'Word document' : 'PDF') + ' downloaded' + (dirty ? ' · Unsaved changes' : ''))
         return
       }
-      const data=new FormData()
-      const filename=saved.title.trim().replace(/[<>:"/\\|?*]/g,'_')+'.pdf'
-      data.set('file',pdf,filename);data.set('revision',revision)
-      await api('/resumes/'+id+'/export','POST',data)
-      const link=document.createElement('a');link.href=url;link.download=filename;link.click()
-      status('Exported to Documents')
+      const result=await api('/resumes/'+id,'PUT',{draft,revision,application_id:applicationId || null})
+      setRevision(result.revision);setSaved(draft);setPreviewDraft(draft)
+      if(action!=='save'){
+        const blob=await renderPdf(draft)
+        const data=new FormData()
+        data.set('file',blob,draft.title.trim().replace(/[<>:"/\\|?*]/g,'_')+'.pdf')
+        data.set('revision',result.revision)
+        if(action==='attach')data.set('application_id',applicationId)
+        await api('/resumes/'+id+'/export','POST',data)
+        if(action==='attach'){onAttached();return}
+      }
+      status(action==='export' ? 'PDF saved to Documents' : 'Saved')
+      onSaved(id)
     }catch(e){error(e.message)}finally{pending.current=false;lock(false)}
   }
   useEffect(()=>{
-    function shortcut(e){if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='s'){e.preventDefault();if(!e.repeat)finish(false)}}
+    function shortcut(e){if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='s'){e.preventDefault();if(!e.repeat)finish()}}
     function unload(e){if(dirty){e.preventDefault();e.returnValue=''}}
     window.addEventListener('keydown',shortcut)
     window.addEventListener('beforeunload',unload)
@@ -115,17 +127,19 @@ function Editor({initial,id,initialRevision,api,profile,close,updated,applicatio
   return <main className="resume-editor">
     <header className="resume-toolbar"><div className="resume-bar"><div><small>Resume builder</small><input aria-label="Resume name" maxLength={180} value={draft.title} disabled={busy} onChange={e=>patch({title:e.target.value})}/></div>
       <div className="resume-inline"><small role="status">{busy?'Working…':message || (dirty?'Unsaved changes':saved?'Saved':'New draft')}</small>
-        <button disabled={busy} onClick={()=>{if(!dirty || window.confirm('Discard unsaved changes?'))close()}}>My resumes</button>
-        {applicationId && <button disabled={busy} onClick={() => { if (!dirty || window.confirm('Discard unsaved changes?')) backToJob() }}>Back to application</button>}
         <button disabled={busy} title="Replace resume content with selected profile details" onClick={generate}>
           {applicationId ? 'Auto-fill for this job' : 'Auto-fill from profile'}</button>
-        <button aria-pressed={preview} onClick={()=>setPreview(!preview)}>{preview?'Hide preview':'Show preview'}</button>
-        <button className="primary-action" disabled={busy} onClick={()=>finish(false)} title="Save and refresh preview (Ctrl+S)">Save</button>
-        <button disabled={busy || !saved || dirty || !url} title={dirty?'Save changes before exporting':'Download saved PDF'} onClick={()=>finish(true)}>Export PDF</button></div></div>
+        <button className={canAttach ? undefined : "primary-action"} disabled={busy} onClick={()=>finish()} title="Save draft (Ctrl+S)">Save</button>
+        <div className="resume-action"><button className="primary-action" disabled={busy} onClick={()=>finish(action)}>{actions[action]}</button>
+          <label><span aria-hidden="true">▾</span><select aria-label="Choose resume action" value={action} disabled={busy} onChange={e=>setAction(e.target.value)}>
+            {Object.entries(actions).map(([key,name])=><option key={key} value={key}>{name}</option>)}
+          </select></label></div></div></div>
+      {application && <div className="resume-job"><Link to={'/applications/'+applicationId} onClick={e=>{if(dirty && !window.confirm('Leave without saving your changes?'))e.preventDefault()}}>{application.position} · {application.company}</Link>
+        {/^https?:\/\//i.test(application.source_url || '') && <a href={application.source_url} target="_blank" rel="noreferrer">View job posting ↗</a>}</div>}
       <nav className="resume-jumps" aria-label="Jump to section">{[['layout','Template'],['contact','Header & contact'],...active.map(s=>[s.id,s.label || 'Untitled section'])].map(([key,label])=><button key={key} onClick={()=>jump('resume-'+key)}>{label}</button>)}</nav>
     </header>
     {err && <p role="alert" className="auth-error">{err}</p>}
-    <div className={'resume-workspace'+(preview?'':' form-only')}><fieldset disabled={busy} className="resume-controls">
+    <div className="resume-workspace"><fieldset disabled={busy} className="resume-controls">
       <div className="resume-inline" id="resume-layout"><h3>Template · {styles[draft.style]}</h3><button onClick={()=>templates.current.showModal()}>Change template</button></div>
       <dialog ref={templates} className="template-dialog" aria-labelledby="template-title"><div className="resume-inline"><h3 id="template-title">Choose a template</h3><button onClick={()=>templates.current.close()}>Close</button></div>
         <div className="resume-styles">{Object.entries(styles).map(([key,label])=><button key={key} aria-pressed={draft.style===key} onClick={()=>{patch({style:key});templates.current.close()}}><span className={'mini '+key} aria-hidden="true"/>{label}</button>)}</div></dialog>
@@ -143,63 +157,71 @@ function Editor({initial,id,initialRevision,api,profile,close,updated,applicatio
       {active.map((s,i)=><SectionEditor key={s.id} initialOpen={opened===s.id} s={s} index={i} total={active.length} profile={profile}
         change={obj=>patch({sections:draft.sections.map(item=>item.id===s.id ? {...s,...obj}:item)})}
         reorder={d=>patch({sections:[...move(active,i,d),...draft.sections.filter(item=>!item.enabled)]})} remove={()=>patch({sections:draft.sections.filter(item=>item.id!==s.id)})}/>)}
-    </fieldset>{preview && <Preview url={url}/>}</div></main>
+    </fieldset><Preview url={url}/></div></main>
 }
 
-function NewEditor(props) {
-  const [id] = useState(uid)
-  const [initial] = useState(() => newDraft(props.profile))
-  return <Editor id={id} initial={initial} initialRevision={0} {...props}/>
+function ResumeList({api}) {
+  const [query,setQuery]=useState('')
+  const [rows,setRows]=useState(null), [error,setError]=useState('')
+  useEffect(()=>{
+    let active=true
+    api('/resumes').then(items=>{if(active)setRows(items)}).catch(err=>{if(active)setError(err.message)})
+    return ()=>{active=false}
+  },[api])
+  const matches=rows?.filter(row=>row.title.toLowerCase().includes(query.trim().toLowerCase()))
+  return <main className="resume-home"><div className="resume-inline"><h1>Your resumes</h1><Link className="primary-action" to="/resumes/new">Create resume</Link></div>
+    <input type="search" className="resume-search" aria-label="Search resumes by name" placeholder="Search resumes by name" value={query} onChange={e=>setQuery(e.target.value)}/>
+    {error ? <p role="alert">{error}</p> : !rows ? <p>Loading resumes…</p> : matches.length ?
+      <div className="resume-list">{matches.map(row=><Link key={row.id} to={'/resumes/'+row.id}>{row.title}</Link>)}</div> :
+      <p>{rows.length ? 'No matching resumes.' : 'Your saved resumes will appear here.'}</p>}</main>
+}
+
+function ResumeLoader({api,resumeId,rawId}) {
+  const navigate=useNavigate()
+  const [data,setData]=useState(null),[error,setError]=useState('')
+  useEffect(()=>{
+    let active=true
+    async function load(){
+      const isNew=resumeId==='new'
+      if(isNew && rawId!==null && !/^[1-9]\d*$/.test(rawId))throw new Error('Invalid application link.')
+      const [profile,record]=await Promise.all([api('/profile'),isNew ?
+        (rawId ? api('/applications/'+rawId) : null) : api('/resumes/'+resumeId+'?context=1')])
+      if(!active)return
+      const application=isNew ? record : record.application
+      if(isNew && application){
+        if(application.draft_resume_id){navigate('/resumes/'+application.draft_resume_id,{replace:true});return}
+        if(application.status!=='pending' || application.documents.some(doc=>doc.document_type==='resume')){
+          navigate('/applications/'+application.id,{replace:true});return
+        }
+      }
+      const initial=isNew ? newDraft(profile) : record.draft
+      if(isNew && application){
+        initial.title=(application.position+' - '+application.company).slice(0,180)
+        const id=uid()
+        try {
+          await api('/resumes/'+id,'PUT',{draft:initial,revision:0,application_id:application.id})
+          if(active)navigate('/resumes/'+id,{replace:true})
+        } catch(err) {
+          if(err.status!==409)throw err
+          const latest=await api('/applications/'+application.id)
+          if(active)navigate(latest.draft_resume_id ? '/resumes/'+latest.draft_resume_id : '/applications/'+application.id,{replace:true})
+        }
+        return
+      }
+      setData({profile,application,initial,id:isNew ? uid() : resumeId,initialRevision:isNew ? 0 : record.revision,
+        canAttach:application?.status==='pending' && (isNew || record.can_attach)})
+    }
+    load().catch(err=>{if(active)setError(err.message)})
+    return ()=>{active=false}
+  },[api,resumeId,rawId,navigate])
+  if(!data)return <main className="resume-home"><p role={error?'alert':'status'}>{error || 'Opening resume…'}</p></main>
+  return <Editor {...data} api={api} onAttached={()=>navigate('/applications/'+data.application.id,{replace:true})}
+    onSaved={id=>{if(resumeId==='new')navigate('/resumes/'+id,{replace:true})}}/>
 }
 
 export default function ResumePage({token}) {
-  const {resumeId}=useParams()
-  const navigate=useNavigate(), location=useLocation()
-  const rawId = new URLSearchParams(location.search).get('applicationId')
-  const applicationId = rawId === null ? null : Number(rawId)
-  const invalidApplication = rawId !== null && (!/^[0-9]+$/.test(rawId) || !Number.isSafeInteger(applicationId) || applicationId < 1)
-  const jobQuery = applicationId ? '?applicationId=' + applicationId : ''
+  const {resumeId}=useParams(),location=useLocation()
   const api=useMemo(()=>authenticatedClient(token),[token])
-  const [profile,setProfile]=useState(null),[rows,setRows]=useState([]),[current,open]=useState(null),[error,setError]=useState('')
-  useEffect(()=>{let active=true
-    Promise.all([api('/profile'),api('/resumes')]).then(([p,r])=>{if(active){setProfile(p);setRows(r)}}).catch(e=>{if(active)setError(e.message)})
-    return ()=>{active=false}
-  },[api])
-  useEffect(()=>{
-    if(!resumeId || resumeId === 'new' || !profile)return
-    let active=true
-    async function load(){
-      try {
-        const r=await api('/resumes/'+resumeId)
-        if(active)open({id:resumeId,initial:r.draft,initialRevision:r.revision})
-      }catch(e){
-        if(!active)return
-        if(e.status===404 && location.state?.create)open({id:resumeId,initial:newDraft(profile),initialRevision:0})
-        else setError(e.message)
-      }
-    }
-    load()
-    return ()=>{active=false}
-  },[resumeId,api,profile,location.state])
-  if (invalidApplication) return <main className="resume-home" role="alert">Invalid application link.</main>
-  const editorProps = { api, profile, applicationId, backToJob: () => navigate('/applications/' + applicationId),
-    close: () => { open(null); navigate('/resumes' + jobQuery) }, updated: r => {
-      setRows(old => [r, ...old.filter(x => x.id !== r.id)])
-      if (resumeId === 'new') navigate('/resumes/' + r.id + jobQuery, { replace: true })
-    } }
-  if (resumeId === 'new') {
-    if (!profile) return <main className="resume-home">{error || 'Opening resume.'}</main>
-    return <NewEditor key={jobQuery} {...editorProps}/>
-  }
-  if(resumeId){
-    if(current?.id!==resumeId)return <main className="resume-home">{error || 'Opening resume…'}</main>
-    return <Editor key={resumeId} {...current} {...editorProps}/>
-  }
-  return <main className="resume-home"><div className="resume-inline"><h1>Your resumes</h1><button disabled={!profile} className="primary-action" onClick={()=>navigate('/resumes/new' + jobQuery)}>+ Create resume</button></div>
-    {error && <p role="alert">{error}</p>}
-    {applicationId && <button onClick={editorProps.backToJob}>Back to application</button>}
-    {!profile && !error && <p>Loading resumes…</p>}
-    {profile && !rows.length && <div className="resume-empty"><h2>Build your first resume</h2><p>Choose a template, then select experience, projects, and skills from your profile.</p></div>}
-    <div className="resume-list">{rows.map(r=><button key={r.id} onClick={()=>navigate('/resumes/'+r.id + jobQuery)}><strong>{r.title}</strong><small>Open draft →</small></button>)}</div>
-  </main>
+  const rawId=new URLSearchParams(location.search).get('applicationId')
+  return resumeId ? <ResumeLoader key={resumeId+location.search} api={api} resumeId={resumeId} rawId={rawId}/> : <ResumeList api={api}/>
 }

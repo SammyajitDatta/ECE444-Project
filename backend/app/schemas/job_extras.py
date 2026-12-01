@@ -1,11 +1,24 @@
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from flask import abort
 from pydantic import BaseModel, ConfigDict, Field
 
+Status = Literal[
+    "pending",
+    "draft",
+    "applied",
+    "screening",
+    "interviewing",
+    "assessment",
+    "offer",
+    "accepted",
+    "rejected",
+    "withdrawn",
+    "closed",
+]
+
 Salary = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=2)]
-ListEntry = Annotated[str, Field(min_length=1)]
 
 
 class JobExtras(BaseModel):
@@ -13,9 +26,10 @@ class JobExtras(BaseModel):
     employment_type: Annotated[str, Field(max_length=60)] | None = None
     salary_min: Salary | None = None
     salary_max: Salary | None = None
-    required_skills: list[ListEntry] = Field(default_factory=list)
-    preferred_skills: list[ListEntry] = Field(default_factory=list)
-    perks: list[ListEntry] = Field(default_factory=list)
+    responsibilities: str | None = None
+    requirements_text: str | None = None
+    preferred_qualifications: str | None = None
+    benefits: str | None = None
 
 
 def apply_job_extras(job, values):

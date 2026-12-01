@@ -3,17 +3,19 @@ from datetime import UTC, date, datetime, time
 from io import BytesIO
 from pathlib import PureWindowsPath
 
-from app.extensions import db
-from app.models import Company, Document, Job, JobApplication, JobDocument, User
-from app.models.common import normalize_name, utcnow
-from app.repos.storage_repository import get_storage_repository
-from app.schemas.job_extras import JobExtras, apply_job_extras
 from flask import Blueprint, current_app, g, jsonify, request, send_file
 from flask_jwt_extended import get_jwt_identity, jwt_required
-from pydantic import ValidationError
+from pydantic import AwareDatetime, TypeAdapter, ValidationError
 from pypdf import PdfReader
 from sqlalchemy.dialects.postgresql import insert
 from werkzeug.exceptions import HTTPException, abort
+
+from app.extensions import db
+from app.models import Company, Document, Job, JobApplication, JobDocument, User
+from app.models.common import normalize_name, utcnow
+from app.models.resume import ApplicationResume
+from app.repos.storage_repository import get_storage_repository
+from app.schemas.job_extras import JobExtras, Status, apply_job_extras
 
 tracking = Blueprint("tracking", __name__, url_prefix="/api")
 TYPES = ("resume", "cover_letter", "transcript")
@@ -111,6 +113,7 @@ def document_json(doc):
         "document_type": doc.document_type,
         "original_filename": doc.original_filename,
         "file_url": doc.file_url,
+        "source_resume_id": doc.export_record.resume_id if doc.export_record else None,
     }
 
 
@@ -168,13 +171,39 @@ def unique_title(base):
     return title
 
 
+def attach_document(application, doc):
+    # Replace the attachment in this slot while preserving every PDF in Documents.
+    job = application.job
+    for link in list(job.documents):
+        if link.document.document_type == doc.document_type:
+            if link.document_id == doc.id:
+                return
+            db.session.delete(link)
+    db.session.add(
+        JobDocument(
+            user_id=g.owner, job_id=job.id, document_id=doc.id, display_name=doc.title
+        )
+    )
+    if doc.document_type == "resume":
+        application.resume_document_id = doc.id
+    elif doc.document_type == "cover_letter":
+        application.cover_letter_document_id = doc.id
+
+
 def application_json(application):
     job = application.job
+    context = db.session.get(ApplicationResume, application.id)
     return dict(
+        draft_resume_id=context.resume_id
+        if context
+        and application.status == "pending"
+        and not application.resume_document_id
+        else None,
         id=application.id,
         job_id=job.id,
         company=job.company_name_raw,
         position=job.title,
+        description=job.description,
         **{key: getattr(job, key) for key in JobExtras.model_fields},
         status=application.status,
         documents=[document_json(link.document) for link in job.documents],
@@ -222,8 +251,15 @@ def resolve_company(company):
 @tracking.post("/applications")
 def create_application():
     status = request.form.get("status", "pending")
-    if status not in {"pending", "draft", "applied"}:
-        abort(400, "Choose pending or applied for a new application.")
+    try:
+        TypeAdapter(Status).validate_python(status)
+        timestamp = TypeAdapter(AwareDatetime)
+        follow_up = request.form.get("follow_up_at")
+        follow_up_at = timestamp.validate_python(follow_up) if follow_up else None
+        applied = request.form.get("applied_at")
+        applied_at = timestamp.validate_python(applied) if applied else None
+    except ValidationError as error:
+        abort(400, str(error))
     company, position = required_text("company"), required_text("position")
     if set(request.files).difference(TYPES):
         abort(400, "Supported file fields are resume, cover_letter and transcript")
@@ -243,19 +279,19 @@ def create_application():
             source_url=request.form.get("source_url") or None,
         )
         raw = {
-            key: request.form.getlist(key)
-            if key in {"required_skills", "preferred_skills", "perks"}
-            else request.form[key] or None
+            key: request.form[key] or None
             for key in JobExtras.model_fields
             if key in request.form
         }
         try:
             extras = JobExtras.model_validate(raw)
             applied = request.form.get("applied_date")
-            applied_at = (
+            applied_at = applied_at or (
                 datetime.combine(date.fromisoformat(applied), time.min, UTC)
                 if applied
                 else utcnow()
+                if status == "applied"
+                else None
             )
         except (ValidationError, ValueError) as error:
             abort(400, str(error))
@@ -266,7 +302,9 @@ def create_application():
             user_id=g.owner,
             job_id=job.id,
             status=status,
-            applied_at=applied_at if status == "applied" else None,
+            applied_at=applied_at if status not in {"pending", "draft"} else None,
+            follow_up_at=follow_up_at,
+            notes=request.form.get("notes") or None,
         )
         db.session.add(application)
         prefix = "_".join(f"{matched.name} {position}".split())

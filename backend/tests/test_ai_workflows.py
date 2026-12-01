@@ -24,11 +24,7 @@ def change(section, existing_id=None, **values):
 
 
 def posting(**fields):
-    return (
-        dict.fromkeys(JobPosting.model_fields)
-        | {"required_skills": [], "preferred_skills": [], "perks": []}
-        | fields
-    )
+    return dict.fromkeys(JobPosting.model_fields) | fields
 
 
 def pdf():
@@ -43,13 +39,26 @@ def test_complete_workflows(api, monkeypatch):
     client, adapter, _ = api
 
     def extract(instructions, context, contract, document):
-        assert "Build APIs" in document["text"]
+        assert "## Key responsibilities" in document["text"]
+        assert "- Build APIs" in document["text"]
         return json.dumps(
-            posting(company="Example", position="Engineer", required_skills=["Python"])
+            posting(
+                company="Example",
+                position="Engineer",
+                description="Join the API team.",
+                responsibilities="- Build APIs\n- Review designs",
+                requirements_text="- Experience using Python.",
+                preferred_qualifications="Experience with Linux is a plus.",
+            )
         )
 
     monkeypatch.setattr(adapter, "generate", extract)
-    parsed = upload(client, "/api/ai/job", "job.html", b"<p>Build APIs</p>")
+    parsed = upload(
+        client,
+        "/api/ai/job",
+        "job.html",
+        b"<h2>Key responsibilities</h2><ul><li>Build APIs</li><li>Review designs</li></ul>",
+    )
     assert parsed.status_code == 200
     assert parsed.json["status"] == "pending"
     job = client.post(
@@ -57,6 +66,26 @@ def test_complete_workflows(api, monkeypatch):
         data={k: v for k, v in parsed.json.items() if v is not None},
     )
     assert job.status_code == 201
+    path = f"/api/applications/{job.json['id']}"
+    detail = client.get(path).json
+    for key in (
+        "description",
+        "responsibilities",
+        "requirements_text",
+        "preferred_qualifications",
+        "benefits",
+    ):
+        assert detail[key] == parsed.json[key]
+    assert detail["benefits"] is None
+    edited = client.patch(
+        path,
+        json={
+            "responsibilities": "- Design APIs\n- Test them",
+            "preferred_qualifications": None,
+        },
+    )
+    assert edited.json["requirements_text"] == detail["requirements_text"]
+    assert edited.json["preferred_qualifications"] is None
     changes = [
         change("skills", name="Python"),
         change(
@@ -75,6 +104,8 @@ def test_complete_workflows(api, monkeypatch):
 
     def select(instructions, context, contract, document):
         assert context["job"]["title"] == "Engineer"
+        assert context["job"]["responsibilities"] == "- Design APIs\n- Test them"
+        assert "required_skills" not in context["job"]
         return json.dumps(
             {
                 "include_summary": False,
