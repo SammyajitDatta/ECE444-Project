@@ -69,6 +69,18 @@ def test_application_resume_lifecycle(api):
     assert len(docs) == 3
     assert all(doc["source_resume_id"] == key for doc in docs)
 
+    # One export is also used by a second application.
+    shared = client.post("/api/applications", data={
+        "company": "Second", "position": "Engineer", "resume_document_id": attached,
+    }).json["id"]
+    assert client.delete(application, headers=other).status_code == 404
+    assert client.delete(application).status_code == 204
+    assert client.get(application).status_code == 404
+    assert client.get(resume).status_code == 404
+    assert client.get(f"/api/applications/{shared}").json["documents"][0]["id"] == attached
+    assert [doc["id"] for doc in client.get("/api/documents").json] == [attached]
+    assert client.get(f"/api/documents/{attached}/download").status_code == 200
+
 
 def test_upload_can_replace_pending_draft_when_applying(api):
     client, _, _ = api

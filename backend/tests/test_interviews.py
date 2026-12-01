@@ -71,3 +71,33 @@ def test_interviews_across_applications(api):
         ]
         == "scheduled"
     )
+
+
+def test_question_lines_and_online_location(api):
+    client, _, _ = api
+    application = client.post(
+        "/api/applications", data={"company": "Example", "position": "Engineer"}
+    ).json
+    path = f"/api/applications/{application['id']}/interviews"
+    payload = {
+        "title": "Screen",
+        "location": "  ONLINE ",
+        "meeting_url": "https://example.org/meeting",
+        "questions": [" Why this team?? ", "How? Give an example?", " ? "],
+    }
+    created = client.post(path, json=payload)
+    assert created.status_code == 201
+    item = created.json["interviews"][0]
+    assert item["questions"] == ["Why this team", "How? Give an example"]
+    assert item["location"] == "Online" and "interview_type" not in item
+    edit = path + "/" + str(item["id"])
+    assert (
+        client.put(edit, json={"title": "Updated"}).json["interviews"][0]["questions"]
+        == item["questions"]
+    )
+    assert (
+        client.put(edit, json={"title": "Updated", "questions": []}).json["interviews"][
+            0
+        ]["questions"]
+        == []
+    )

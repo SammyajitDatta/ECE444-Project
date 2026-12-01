@@ -153,7 +153,7 @@ function Editor({initial,id,initialRevision,api,profile,application,canAttach,on
         {Object.entries(draft.contact).map(([k,v])=><Field key={k} label={k} value={v} change={text=>patch({contact:{...draft.contact,[k]:text}})}/>)}</div></details>
       <div className="resume-inline"><h3>Sections</h3><button onClick={()=>{setAdding(!adding);if(!adding)reveal('section-picker')}} aria-expanded={adding}>+ Add section</button></div>
       {adding && <div id="section-picker" className="resume-kind-picker">{Object.entries(kinds).map(([k,label])=><button key={k} onClick={()=>addSection(k)}>{label}</button>)}</div>}
-      <small>Use Ctrl+B for bold and Ctrl+I for italic. Check the bullet lines to include.</small>
+      <small>Use Ctrl+B for bold and Ctrl+I for italic.</small>
       {active.map((s,i)=><SectionEditor key={s.id} initialOpen={opened===s.id} s={s} index={i} total={active.length} profile={profile}
         change={obj=>patch({sections:draft.sections.map(item=>item.id===s.id ? {...s,...obj}:item)})}
         reorder={d=>patch({sections:[...move(active,i,d),...draft.sections.filter(item=>!item.enabled)]})} remove={()=>patch({sections:draft.sections.filter(item=>item.id!==s.id)})}/>)}

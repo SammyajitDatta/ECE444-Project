@@ -414,8 +414,8 @@ def seed_applications(user):
                         timezone_name="America/Toronto",
                         preparation_notes="Review the role, prepare a project walkthrough, and practice SQL joins.",
                         questions=[
-                            "How did you measure the performance improvement?",
-                            "What trade-offs did you consider?",
+                            "How did you measure the performance improvement",
+                            "What trade-offs did you consider",
                         ],
                         feedback="Clear project walkthrough."
                         if state == "completed"

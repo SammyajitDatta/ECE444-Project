@@ -4,7 +4,7 @@ from typing import Literal
 
 from app.routes.profile_routes import SECTIONS
 from app.schemas.profile import UserFields
-from pydantic import BaseModel, ConfigDict, create_model
+from pydantic import BaseModel, ConfigDict, create_model, field_validator, Field
 
 
 class Output(BaseModel):
@@ -74,3 +74,26 @@ class SelectedEntry(Output):
 class ResumeSelection(Output):
     include_summary: bool
     entries: list[SelectedEntry]
+
+
+class OutreachRequest(Output):
+    recipient: str = Field(min_length=1, max_length=120, pattern=r"^[^\r\n]+$")
+
+
+class OutreachEmail(Output):
+    subject: str
+    body: str
+
+    @field_validator("subject")
+    @classmethod
+    def short_subject(cls, value):
+        if not value or len(value) >= 50 or len(value.splitlines()) != 1:
+            raise ValueError("Expected a one-line subject under 50 characters")
+        return value
+
+    @field_validator("body")
+    @classmethod
+    def concise_body(cls, value):
+        if not 1 <= len(value.split()) <= 115:
+            raise ValueError("Expected a concise email body")
+        return value

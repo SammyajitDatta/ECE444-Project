@@ -19,17 +19,19 @@ export function InterviewOrder({ value, change }) {
     <option value="asc">Earliest first</option><option value="desc">Latest first</option></select></label>
 }
 
-const dateTime = new Intl.DateTimeFormat(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'})
+const dateTime = new Intl.DateTimeFormat(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})
 function when(value) {
   return value ? <time dateTime={value}>{dateTime.format(new Date(value))}</time> : 'Pending'
 }
 
-export function InterviewSchedule({item, meeting=false}) {
+export function InterviewSchedule({item}) {
+  const link=/^https?:\/\//i.test(item.meeting_url || '')
+  const online=item.location?.trim().toLowerCase()==='online'
   return <dl className="interview-schedule">
     <div><dt>Starts</dt><dd>{when(item.start_at)}</dd></div>
     <div><dt>Ends</dt><dd>{item.end_at ? when(item.end_at) : 'Unspecified'}</dd></div>
-    <div><dt>Location</dt><dd>{item.location || 'Unspecified'}</dd></div>
-    {meeting && /^https?:\/\//i.test(item.meeting_url || '') && <div><dt>Meeting</dt><dd><a href={item.meeting_url} target="_blank" rel="noreferrer">Join meeting ↗</a></dd></div>}
+    {!(online && link) && <div><dt>Location</dt><dd>{item.location || 'Unspecified'}</dd></div>}
+    {link && <div><dt>Meeting</dt><dd><a href={item.meeting_url} target="_blank" rel="noreferrer">Join meeting ↗</a></dd></div>}
   </dl>
 }
 
@@ -37,10 +39,11 @@ export function InterviewNotes({item, api}) {
   const [error,setError]=useState('')
   const extras=[
     ['Interviewers',item.interviewer_names?.join(', ')],['Interviewer emails',item.interviewer_emails?.join(', ')],
-    ['Meeting ID',item.meeting_id],['Time zone',item.timezone_name],['Questions',item.questions?.join('\n')],
+    ['Preparation notes',item.preparation_notes?.trim()],['Feedback',item.feedback?.trim()],
+    ['Questions',item.questions?.length ? <ul>{item.questions.map((question,i)=><li key={i}>{question}?</li>)}</ul> : null],
+    ['Meeting ID',item.meeting_id],
     ['Outcome',item.outcome],['Follow up',item.follow_up_at && when(item.follow_up_at)],
-    ['Completed',item.completed_at && when(item.completed_at)],
-  ]
+  ].filter(([,value])=>value)
   async function download(){
     try {
       const blob=await api('/documents/'+item.transcript_document_id+'/download','GET',undefined,true)
@@ -49,8 +52,9 @@ export function InterviewNotes({item, api}) {
       setTimeout(()=>URL.revokeObjectURL(a.href),1000)
     }catch(err){setError(err.message)}
   }
-  return <details className="interview-notes"><summary>Preparation, feedback &amp; details</summary>
-    <dl>{[['Preparation notes',item.preparation_notes || 'No preparation notes yet.'],['Feedback',item.feedback || 'No feedback yet.'],...extras.filter(([,v])=>v)].map(([name,value])=>
+  if(!extras.length && !item.transcript_document_id)return null
+  return <details className="interview-notes"><summary>Interview notes &amp; details</summary>
+    <dl>{extras.map(([name,value])=>
       <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
     {item.transcript_document_id && <button type="button" onClick={download}>Download transcript</button>}{error && <p role="alert">{error}</p>}
   </details>
@@ -72,7 +76,7 @@ export default function InterviewsPage({token}) {
     else next.delete(key)
     setParams(next,{replace:true})
   }
-  const from=get('from'),to=get('to'),order=get('order') || 'asc'
+  const from=get('from'),to=get('to'),order=get('order') || 'desc'
   const invalid=from && to && from>to
   const matches=sortedInterviews((rows || []).filter(item=>{
     const day=item.start_at && localTime(item.start_at).slice(0,10)
@@ -89,8 +93,9 @@ export default function InterviewsPage({token}) {
       <InterviewOrder value={order} change={v=>filter('order',v)}/>
     </section>
     {error ? <p role="alert">{error}</p> : invalid ? <p role="alert">The end date must be on or after the start date.</p> : !rows ? <p role="status">Loading interviews…</p> :
-      matches.length ? <ul className="interview-list">{matches.map(item=><li key={item.id}><Link className="interview-card interview-result" to={'/applications/'+item.application_id+'/interviews#interview-'+item.id}>
-        <span>{item.company} · {item.position}</span><h2>{item.title || 'Interview'}</h2><strong>{label(item.status)}</strong><InterviewSchedule item={item}/></Link></li>)}</ul> :
+      matches.length ? <ul className="interview-list">{matches.map(item=><li key={item.id} className="interview-card interview-result">
+        <span>{item.company} · {item.position}</span><h2><Link className="interview-target" to={'/applications/'+item.application_id+'/interviews#interview-'+item.id}>{item.title || 'Interview'}</Link></h2>
+        <strong>{label(item.status)}</strong><InterviewSchedule item={item}/></li>)}</ul> :
       <p>{rows.length ? 'No interviews match these filters.' : 'No interviews yet.'}</p>}
   </main>
 }

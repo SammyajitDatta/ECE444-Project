@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { entry, fieldsFor, line, move, reveal, skillGroups } from './draft.js'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { entry, fieldsFor, line, move, profileLineTexts, reveal, skillGroups } from './draft.js'
 
 import SkillGroups from './SkillGroups.jsx'
 
@@ -30,26 +30,25 @@ function Order({index,count,onMove,name}) {
     <button type="button" key={dir} aria-label={'Move '+name+' '+dir} title={'Move '+dir} disabled={index+delta<0 || index+delta>=count} onClick={()=>onMove(delta)}>{icon}</button>)}</span>
 }
 
-function Lines({lines,onChange,sources}) {
+function Lines({lines,onChange,profileLines}) {
   const [adding,setAdding]=useState('')
+  const available=profileLines.filter(text=>!lines.some(l=>l.text===text))
   const replace=(id,patch)=>onChange(lines.map(l=>l.id===id ? {...l,...patch} : l))
   function add() {
     if (!adding.trim()) return
     onChange([...lines,...adding.trim().split(/\r?\n/).filter(Boolean).map(v=>line(v))]); setAdding('')
   }
   return <div className="resume-lines"><strong>Bullet lines</strong>
-    {lines.map((l,i)=><div className={'resume-line'+(!l.enabled?' omitted':'')} key={l.id}>
-      <input type="checkbox" checked={l.enabled} aria-label={'Include line '+(i+1)} onChange={e=>replace(l.id,{enabled:e.target.checked})}/>
+    {lines.map((l,i)=><div className="resume-line" key={l.id}>
+      <button type="button" className="remove-action" aria-label={'Remove bullet '+(i+1)} title="Remove bullet"
+        onClick={()=>onChange(lines.filter(item=>item.id!==l.id))}>×</button>
       <textarea rows={2} onKeyDown={e=>markdown(e,text=>replace(l.id,{text}))} value={l.text} aria-label={'Line '+(i+1)} placeholder={placeholder} onChange={e=>replace(l.id,{text:e.target.value})}/>
       <Order index={i} count={lines.length} onMove={d=>onChange(move(lines,i,d))} name={'line '+(i+1)}/>
     </div>)}
-    <select aria-label="Add bullet from profile" value="" onChange={e=>{
+    {available.length > 0 && <select aria-label="Add bullet from profile" value="" onChange={e=>{
       const text=e.target.value
-      const existing=lines.find(l=>l.text===text)
-      if(existing)replace(existing.id,{enabled:true})
-      else onChange([...lines,line(text)])
-    }}><option value="">Add a line from profile…</option>{sources.map(source=><optgroup key={source.id} label={source.name}>
-      {source.lines.filter(text=>!lines.some(l=>l.enabled && l.text===text)).map((text,i)=><option key={i} value={text}>{text}</option>)}</optgroup>)}</select>
+      if(text) onChange([...lines,line(text)])
+    }}><option value="">Add a line from profile…</option>{available.map((text,i)=><option key={i} value={text}>{text}</option>)}</select>}
     <div className="resume-inline"><input aria-label="New bullet" placeholder="Add a bullet and press Enter" value={adding} onChange={e=>setAdding(e.target.value)} onKeyDown={e=>{if(e.key==='Enter') add();else markdown(e,setAdding)}}/><button onClick={add} disabled={!adding.trim()}>Add</button></div>
   </div>
 }
@@ -58,12 +57,24 @@ export default function SectionEditor({s,index,total,profile,change,reorder,remo
   const [expanded,setExpanded]=useState(initialOpen)
   const [picker,setPicker]=useState(initialOpen && s.kind!=='summary')
   const [search,setSearch]=useState('')
+  const grid=useRef(null)
+  const [limit,setLimit]=useState(2)
+  useLayoutEffect(()=>{
+    const element=grid.current
+    if(!element)return
+    function measure() {
+      const tracks=getComputedStyle(element).gridTemplateColumns
+      if(tracks && tracks!=='none') setLimit(2 * tracks.trim().split(/\s+/).length)
+    }
+    measure()
+    const observer=new ResizeObserver(measure)
+    observer.observe(element)
+    return ()=>observer.disconnect()
+  },[picker])
   const items=profile[s.kind] || []
-  const sources=useMemo(()=>['experiences','projects','educations','extracurriculars'].flatMap(kind=>
-    (profile[kind] || []).map(item=>{
-      const e=entry(kind,item)
-      return {id:kind+item.id,name:[e.title,e.subtitle].filter(Boolean).join(' · '),lines:e.lines.map(l=>l.text)}
-    }).filter(source=>source.lines.length)),[profile])
+  const query=search.trim().toLowerCase()
+  const matches=picker ? items.filter(item=>Object.values(item).join(' ').toLowerCase().includes(query)) : []
+
   const count=s.kind==='skills' ? skillGroups(s).reduce((n,g)=>n+g.skills.length,0) : s.entries.length
   const fields=fieldsFor(s.kind)
   const patchEntry=(id,patch)=>change({entries:s.entries.map(e=>e.id===id ? {...e,...patch} : e)})
@@ -79,18 +90,20 @@ export default function SectionEditor({s,index,total,profile,change,reorder,remo
       <Field label="Section heading" value={s.label} change={label=>change({label})}/>
       {s.kind==='skills' ? <SkillGroups section={s} profile={profile} change={change}/> : <>
       {s.kind!=='summary' && <div className="resume-inline"><button onClick={()=>setPicker(!picker)} aria-expanded={picker}>Choose from profile</button><button onClick={()=>add({})}>+ Blank entry</button></div>}
-      {picker && <div className="resume-picker"><input aria-label={'Search '+s.label} placeholder="Search your profile" value={search} onChange={e=>setSearch(e.target.value)}/>
-        {items.length===0 && <small>No matching profile entries. Add a blank entry to start.</small>}
-        {items.filter(item=>Object.values(item).join(' ').toLowerCase().includes(search.toLowerCase())).map(item=>{
+      {picker && <div className="resume-picker" ref={grid}><input aria-label={'Search '+s.label} placeholder="Search your profile" value={search} onChange={e=>setSearch(e.target.value)}/>
+        {!matches.length && <small>{items.length ? 'No matching profile entries.' : 'No profile entries yet. Add a blank entry to start.'}</small>}
+        {matches.slice(0,limit).map(item=>{
           const e=entry(s.kind,item), selected=s.entries.some(v=>v.sourceId===item.id)
           return <button key={item.id} disabled={selected} onClick={()=>add(item)}><span>{e.title || e.subtitle || 'Untitled entry'}{s.kind==='experiences' && e.subtitle && <small className="company-caption">{e.subtitle}</small>}</span> <small>{selected?'Added':'+'}</small></button>
-        })}</div>}
+        })}
+        {matches.length>limit && <small>Showing {limit} of {matches.length}. Type to narrow the list.</small>}
+      </div>}
       {s.entries.map((e,i)=><details key={e.id} id={'entry-'+e.id} className="resume-entry" open={s.kind==='summary' || undefined}>
         <summary>{e.title || e.subtitle || (s.kind==='summary' ? 'Profile summary':'Edit entry')}{s.kind==='experiences' && e.subtitle && <small className="company-caption">{e.subtitle}</small>}</summary>
         {s.kind!=='summary' && <div className="resume-inline"><Order index={i} count={s.entries.length} name={e.title || 'entry'} onMove={d=>change({entries:move(s.entries,i,d)})}/><button className="remove-action" onClick={()=>change({entries:s.entries.filter(v=>v.id!==e.id)})}>Remove entry</button></div>}
         <div className="resume-fields">{Object.entries(fields).map(([k,label])=><Field key={k} label={label} value={e[k]} multiline={k==='body'} change={v=>patchEntry(e.id,{[k]:v})}/>)}</div>
 
-        {!['skills','languages','summary'].includes(s.kind) && <Lines sources={sources} lines={e.lines} onChange={lines=>patchEntry(e.id,{lines})}/>}
+        {!['skills','languages','summary'].includes(s.kind) && <Lines profileLines={profileLineTexts(s.kind, items.find(item=>item.id===e.sourceId))} lines={e.lines} onChange={lines=>patchEntry(e.id,{lines})}/>}
 
       </details>)}</>}
     </div></details>

@@ -45,7 +45,7 @@ def test_complete_workflows(api, monkeypatch):
             posting(
                 company="Example",
                 position="Engineer",
-                description="Join the API team.",
+                description="## API team\nBuild **C#** services.",
                 responsibilities="- Build APIs\n- Review designs",
                 requirements_text="- Experience using Python.",
                 preferred_qualifications="Experience with Linux is a plus.",
@@ -60,6 +60,7 @@ def test_complete_workflows(api, monkeypatch):
         b"<h2>Key responsibilities</h2><ul><li>Build APIs</li><li>Review designs</li></ul>",
     )
     assert parsed.status_code == 200
+    assert parsed.json["description"] == "API team\nBuild C# services."
     assert parsed.json["status"] == "pending"
     job = client.post(
         "/api/applications",

@@ -1,3 +1,4 @@
+import re
 from uuid import uuid4
 
 from app.extensions import db
@@ -33,21 +34,27 @@ def parse_job(document):
         """Extract the job details and categorize the employer's posting into five editable text sections.
         Read the entire supplied posting, including prose, bullets, tables and structured job data. Headings
         vary: use both the wording and the surrounding heading to decide where each passage belongs.
-        description: company and role overview, team, mission, and relevant context including salary period/currency.
+        description: a short factual summary of the role, team and product. Retain stated salary period/currency.
         responsibilities: work the hire will perform, deliverables, and everyday duties.
         requirements_text: mandatory qualifications, credentials, experience, eligibility, and stated prerequisites.
         Academic credentials belong here unless explicitly preferred. Preserve AND/OR alternatives and thresholds.
         preferred_qualifications: explicitly preferred or desirable experience, nice-to-haves, or bonus qualifications.
         benefits: concrete employer-provided benefits or perks actually described anywhere in the supplied posting.
         A bare benefits link or generic invitation to learn more is insufficient; use null if no benefit is specified.
-        Keep the original language and complete statements, meaningful subheadings, paragraph breaks, and list order.
-        Use simple Markdown for bullets, emphasis, and subheadings. Do not reduce qualifications to skill tags.
+        Rewrite for a candidate scanning an application tracker. Remove recruiting slogans, company origin stories,
+        generic introductions, repeated headings and calls to apply. Use concise plain text, with one distinct
+        duty or qualification per line. No Markdown headings, bold markers or section titles. Preserve concrete
+        responsibilities, technical details, pay, eligibility, numbers, exceptions and required vs preferred wording.
         Place each passage once. Keep ambiguous uncategorized role details in description. Skip navigation,
         duplicate structured data, and boilerplate. Return null for absent fields. Never invent details.""",
         {},
         JobPosting,
         document,
     ).model_dump()
+    for field in ("description", "responsibilities", "requirements_text", "preferred_qualifications", "benefits"):
+        if posting.get(field):
+            value = re.sub(r"(?m)^ {0,3}#{1,6}[ \t]+", "", posting[field])
+            posting[field] = re.sub(r"\*\*(.+?)\*\*", r"\1", value).strip() or None
     try:
         checked = ApplicationFields.model_validate(
             {k: v for k, v in posting.items() if v is not None}

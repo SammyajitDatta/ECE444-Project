@@ -1,5 +1,9 @@
+import { LinesEditor } from '../Profile/components/RelatedFields.jsx'
+import { splitLines } from '../Profile/sections.js'
 import { InterviewNotes, InterviewOrder, InterviewSchedule, interviewStatuses, sortedInterviews } from './Interviews.jsx'
 import { applicationFields, statuses, label, localTime } from './components/applicationFields.js'
+import Outreach from './components/Outreach.jsx'
+import CompanyResearch from './components/CompanyResearch.jsx'
 import JobFields from './components/JobFields.jsx'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
@@ -49,7 +53,7 @@ export function ApplicationBoard({ token }) {
 }
 
 const interviewFields = [
-  ['title','Interview title','text',220], ['round_number','Round','number'], ['interview_type','Interview type','text',60],
+  ['title','Interview title','text',220], ['round_number','Round','number'],
   ['status','Interview status',interviewStatuses],
   ['start_at','Start time','datetime-local'], ['end_at','End time','datetime-local'], ['location','Location','text',250],
   ['meeting_url','Meeting link','url'], ['preparation_notes','Preparation notes','textarea'], ['feedback','Feedback','textarea'],
@@ -59,6 +63,10 @@ function Editor({ fields, record, save, cancel, generate, api, onCleared }) {
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
   const [status,setStatus] = useState(record.status || 'pending')
+  const [online,setOnline]=useState(record.location?.trim().toLowerCase()==='online')
+  const [place,setPlace]=useState(online ? '' : record.location || '')
+  const [questions,setQuestions]=useState(()=>(record.questions || []).map(content=>({content})))
+  const [questionDraft,setQuestionDraft]=useState('')
   const [hasStart,setHasStart]=useState(Boolean(record.start_at))
   const initial = (key,type) => type === 'datetime-local' && record[key] ? localTime(record[key]) : record[key] ?? (Array.isArray(type) ? type[0] : '')
   async function submit(event) {
@@ -75,6 +83,10 @@ function Editor({ fields, record, save, cancel, generate, api, onCleared }) {
       const value = data.get(key)
       if (fields === applicationFields && value === String(initial(key,type))) continue
       body[key] = !value ? null : type === 'datetime-local' ? new Date(value).toISOString() : value
+    }
+    if(fields===interviewFields) {
+      body.questions=[...questions.map(row=>row.content),...splitLines(questionDraft)]
+      body.location=online ? 'Online' : place.trim() || null
     }
     setBusy(true)
     setError('')
@@ -98,6 +110,8 @@ function Editor({ fields, record, save, cancel, generate, api, onCleared }) {
     {error && <p role="alert" className="auth-error">{error}</p>}{generate ? <JobFields onClearing={setBusy} onCleared={onCleared} job={record} status={status} onStatus={setStatus} busy={busy} api={api}/> :
       <fieldset className="editor-fields" disabled={busy}>{fields.map(([key,name,type,maxLength]) => {
     const props = { name:key, defaultValue:initial(key,type), required:['title','position','company','status'].includes(key) }
+    if(key==='location')return <div key={key} className="interview-place"><label>Location<input name="location" maxLength={250} disabled={online} value={online ? 'Online' : place} onChange={e=>setPlace(e.target.value)}/></label>
+      <label className="online-check"><input type="checkbox" checked={online} onChange={e=>setOnline(e.target.checked)}/> Online interview</label></div>
     return <label key={key} className={type === 'textarea' ? 'wide' : ''}><span>{name} {props.required && <small className="required-label">Required</small>}</span>
       {Array.isArray(type) ? <select name={key} required={props.required} value={status} onChange={e => setStatus(e.target.value)}>{type.map(s => <option key={s} value={s} disabled={!hasStart && s !== 'pending'}>{label(s)}</option>)}</select> :
         type === 'textarea' ? <textarea {...props} rows={3}/> : <input {...props} type={type} onChange={key === 'start_at' ? e => {
@@ -106,13 +120,13 @@ function Editor({ fields, record, save, cancel, generate, api, onCleared }) {
           if(!timed)setStatus('pending')
           else if(!hasStart && status==='pending')setStatus('scheduled')
         } : undefined} maxLength={maxLength} min={type === 'number' ? 1 : undefined}/>}</label>
-  })}</fieldset>}
+  })}<div className="wide"><LinesEditor questions rows={questions} onChange={setQuestions} draft={questionDraft} setDraft={setQuestionDraft}/></div></fieldset>}
     {cancel && <div className="editor-actions"><button type="button" disabled={busy} onClick={cancel}>Cancel</button></div>}</form>
 }
 
 export function ApplicationDetail({ token }) {
   const { id, tab='details' } = useParams()
-  if (!['details','interviews'].includes(tab)) return <Navigate replace to={'/applications/'+id}/>
+  if (!['details','interviews','research','outreach'].includes(tab)) return <Navigate replace to={'/applications/'+id}/>
   return <Detail key={id+'/'+tab} token={token} id={id} tab={tab}/>
 }
 
@@ -148,13 +162,30 @@ function Detail({ token,id,tab }) {
     setVersion(value=>value+1)
     setNotice(interview ? 'Interview saved.' : 'Application updated.')
   }
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
+  async function deleteApplication() {
+    if (!window.confirm(`Permanently delete the ${row.position} application at ${row.company}? This deletes its interviews, research, outreach, linked resume draft and PDFs used only here.`)) return
+    setDeleting(true)
+    setDeleteError('')
+    try {
+      await api(path, 'DELETE')
+      navigate('/applications?' + params, { replace: true })
+    } catch (err) {
+      setDeleteError(err.message)
+      setDeleting(false)
+    }
+  }
+  const canResearch = row?.company?.trim() && row?.position?.trim()
+  if (row && tab === 'research' && !canResearch) return <Navigate replace to={{pathname:path,search:params.toString()}}/>
+  const tabs = canResearch ? ['details','interviews','research','outreach'] : ['details','interviews','outreach']
   return <main className="workspace board"><Link to={'/applications?' + params}>← Applications</Link>
     {error ? <p role="alert">{error}</p> : !row ? <p>Loading application…</p> : <>
     <p>{row.company}</p><h1>{row.position}</h1>
     <section className="editor-card application-flow">
-    <nav className="application-tabs" aria-label="Application tabs">{['details','interviews'].map(key =>
-      <Link key={key} aria-current={tab===key ? 'page' : undefined} to={{pathname:key==='details' ? path : path+'/interviews',search:params.toString()}}>{label(key)}</Link>)}</nav>
-    {tab === 'details' ? <Editor key={version} onCleared={setRow} fields={applicationFields} record={row} save={save}
+    <nav className="application-tabs" aria-label="Application tabs">{tabs.map(key =>
+      <Link key={key} aria-current={tab===key ? 'page' : undefined} to={{pathname:key==='details' ? path : path+'/'+key,search:params.toString()}}>{key === 'research' ? 'Research company' : label(key)}</Link>)}</nav>
+    {tab === 'outreach' ? <Outreach api={api} row={row}/> : tab === 'research' ? <CompanyResearch api={api} row={row}/> : tab === 'details' ? <Editor key={version} onCleared={setRow} fields={applicationFields} record={row} save={save}
       api={api} generate={resume => {
         navigate(resume ? '/resumes/' + resume : '/resumes/new?applicationId=' + row.id)
       }}/> : <>
@@ -162,13 +193,16 @@ function Detail({ token,id,tab }) {
         <InterviewOrder value={order} change={setOrder}/></div>
       {editor && !editor.id && <Editor key="new" fields={interviewFields} record={editor} save={save} cancel={()=>setEditor(null)}/>}
       <ul className="interview-list">{sortedInterviews(row.interviews,order).map(item=><li className="interview-card" key={item.id} id={'interview-'+item.id} tabIndex={-1}>
-        <div className="interview-heading"><div><h2>{item.title || 'Interview'}</h2><span>{[label(item.status),item.round_number && 'Round '+item.round_number,item.interview_type].filter(Boolean).join(' · ')}</span></div>
+        {editor?.id===item.id ? <Editor key={item.id} fields={interviewFields} record={editor} save={save} cancel={()=>setEditor(null)}/> : <>
+        <div className="interview-heading"><div><h2>{item.title || 'Interview'}</h2><span>{[label(item.status),item.round_number && 'Round '+item.round_number].filter(Boolean).join(' · ')}</span></div>
         <button type="button" aria-expanded={editor?.id===item.id} onClick={()=>{setEditor(item);setNotice('')}}>Edit interview</button></div>
-        <InterviewSchedule item={item} meeting/>
+        <InterviewSchedule item={item}/>
         <InterviewNotes item={item} api={api}/>
-        {editor?.id===item.id && <Editor key={item.id} fields={interviewFields} record={editor} save={save} cancel={()=>setEditor(null)}/>}
+        </>}
       </li>)}</ul>
       {!row.interviews.length && !editor && <p>No interviews yet.</p>}
-    </>}{notice && <p className="success" role="status">{notice}</p>}</section></>}
+    </>}{notice && <p className="success" role="status">{notice}</p>}</section>
+    {tab === 'details' && <div className="editor-actions"><button className="remove-action" disabled={deleting} onClick={deleteApplication}>
+      {deleting ? 'Deleting…' : 'Delete application'}</button>{deleteError && <span role="alert">{deleteError}</span>}</div>}</>}
   </main>
 }

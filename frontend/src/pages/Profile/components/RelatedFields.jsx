@@ -1,23 +1,26 @@
 import { useState } from 'react'
 import { kind, labelFor, splitLines } from '../sections.js'
 
-export function LinesEditor({ rows, onChange, draft, setDraft }) {
+export function LinesEditor({ rows, onChange, draft, setDraft, questions = false }) {
   function append() {
-    const added = splitLines(draft).map(content => ({ content }))
+    const lines = splitLines(draft)
+    const added = (questions ? lines.map(text=>text.replace(/[\s?？]+$/u, '')).filter(Boolean) : lines).map(content=>({content}))
     onChange([...rows, ...added])
     setDraft('')
   }
-  return <section className="nested-editor"><h4>Achievement lines <small>Optional</small></h4>
-    <ul className="bullet-list">{rows.map((line, index) => <li key={line.id ? 'saved-' + line.id : 'new-' + index}>
-      <span>{line.content}</span>
-      <button type="button" aria-label={'Remove line ' + (index + 1)} onClick={() => onChange(rows.filter((_, i) => i !== index))}>Remove</button>
+  return <section className="nested-editor"><h4>{questions ? 'Interview questions' : 'Achievement lines'} <small>Optional</small></h4>
+    <ul className={questions ? "question-list" : "bullet-list"}>{rows.map((line, index) => <li key={line.id ? 'saved-' + line.id : 'new-' + index}>
+      {questions && <button className="question-remove" type="button" title="Remove question" aria-label={'Remove question: ' + line.content}
+        onClick={() => onChange(rows.filter((_, i) => i !== index))}><span aria-hidden="true">×</span></button>}
+      <span>{line.content}{questions && '?'}</span>
+      {!questions && <button type="button" aria-label={'Remove line ' + (index + 1)} onClick={() => onChange(rows.filter((_, i) => i !== index))}>Remove</button>}
     </li>)}</ul>
-    <label>Add a line<textarea rows={2} placeholder="Describe an accomplishment" value={draft} onChange={event => setDraft(event.target.value)}
+    <label>{questions ? 'Add a question' : 'Add a line'}<textarea rows={2} placeholder={questions ? 'Enter an interview question' : 'Describe an accomplishment'} value={draft} onChange={event => setDraft(event.target.value)}
       onKeyDown={event => {
         if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); append() }
       }} /></label>
     <div className="nested-footer"><small>Press Enter to add. Paste multiple lines to add them together.</small>
-      <button type="button" disabled={!draft.trim()} onClick={append}>Add line</button></div>
+      <button type="button" disabled={!draft.trim()} onClick={append}>{questions ? 'Add question' : 'Add line'}</button></div>
   </section>
 }
 

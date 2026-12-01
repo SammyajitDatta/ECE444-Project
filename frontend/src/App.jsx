@@ -75,7 +75,7 @@ function App() {
   return <>
     <Navbar onSignedOut={endSession} />
     <Routes>
-      <Route path="/" element={<HomePage user={session.user} />} />
+      <Route path="/" element={<HomePage key={location.key} token={session.access_token} />} />
       <Route path="/resumes/:resumeId?" element={<Suspense fallback={<p>Opening resumes…</p>}><ResumePage token={session.access_token} /></Suspense>} />
       <Route path="/documents" element={<TrackingPage key="documents" token={session.access_token} />} />
       <Route path="/applications" element={<ApplicationBoard token={session.access_token} />} />

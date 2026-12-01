@@ -44,12 +44,11 @@
 .resume-controls textarea{resize:vertical}
 .resume-controls .resume-inline>input{flex:1}
 .resume-kind-picker{display:flex;flex-wrap:wrap;gap:.4rem}
-.resume-picker{background:var(--color-primary-surface);border-radius:.5rem;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))}
+.resume-picker{background:var(--color-primary-surface);border-radius:.5rem;grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr))}
 .resume-picker button{text-align:left;display:flex;justify-content:space-between}
 .resume-order{display:inline-flex;gap:.15rem}
 .resume-order button{padding:.25rem .4rem}
 .resume-line{display:grid;grid-template-columns:auto 1fr auto;gap:.3rem;align-items:center}
-.resume-line.omitted textarea{color:var(--color-text-muted);border-style:dashed}
 .resume-proof{padding:.5rem;border-left:1px solid var(--color-border)}
 .resume-proof>.resume-inline{padding-bottom:.4rem}
 .resume-proof select{font:inherit;color:inherit;background:var(--color-surface);border:1px solid var(--color-border);border-radius:.4rem}
@@ -59,7 +58,7 @@
 .resume-editor button.remove-action{color:var(--color-error);background:var(--color-error-surface);border-color:transparent}
 .resume-editor button.remove-action:hover{border-color:var(--color-error);color:var(--color-error)}
 .resume-order button{min-height:1.8rem;min-width:1.8rem}
-.resume-picker>input{grid-column:1/-1}
+.resume-picker>input,.resume-picker>small{grid-column:1/-1}
 .resume-editor .company-caption{display:block;float:none;font-weight:400}
 @media(max-width:760px){
 #root:has(.resume-editor){height:auto;min-height:100dvh}
@@ -82,11 +81,15 @@
 .template-dialog::backdrop{background:rgb(15 23 42 / 60%)}
 .template-dialog .resume-styles{margin-top:.8rem;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr))}
 .skill-group{display:grid;gap:.55rem;padding:.7rem;border:1px solid var(--color-border);border-radius:.6rem;background:var(--color-surface-muted)}
+.skill-rows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:.35rem .75rem}
+.skill-rows:empty,.skill-options:empty{display:none}
 .skill-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:.5rem}
 .skill-row label{color:var(--color-text-muted);font-size:.85rem}
 .resume-controls .skill-row input[type=number]{width:3.4rem;padding:.25rem .35rem}
 .skill-options{display:flex;flex-wrap:wrap;gap:.35rem}
-.skill-options button{font-size:.85rem}
+.resume-editor .skill-options button{font-size:.8rem;padding:.25rem .55rem}
+.resume-controls .skill-row input:not([type=number]),.resume-editor .skill-row button{padding:.3rem .45rem}
+.skill-hint{color:var(--color-text-muted)}
 .resume-controls{min-height:0}
 @media(min-width:761px){.resume-workspace{grid-template-rows:minmax(0,1fr)}}
 

@@ -17,7 +17,6 @@ class Interview(TimestampMixin, db.Model):
         index=True,
     )
     round_number = db.Column(db.Integer)
-    interview_type = db.Column(db.String(60))
     title = db.Column(db.String(220))
     status = db.Column(db.String(30), nullable=False, default="pending")
     start_at = db.Column(db.DateTime(timezone=True))

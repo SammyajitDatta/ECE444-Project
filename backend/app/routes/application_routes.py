@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import UTC
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -16,9 +17,10 @@ from sqlalchemy import or_
 from sqlalchemy.orm import joinedload
 
 from app.extensions import db
-from app.models import ApplicationStatusHistory, Interview, Job, JobApplication
+from app.models import ApplicationStatusHistory, Document, Interview, Job, JobApplication, JobDocument
+from app.models.job_application import OutreachDraft
 from app.models.common import utcnow
-from app.models.resume import ApplicationResume
+from app.models.resume import ApplicationResume, Resume, ResumeExport
 from app.routes.tracking_routes import (
     TYPES,
     application_json,
@@ -33,6 +35,8 @@ from app.routes.tracking_routes import (
     unique_title,
 )
 from app.schemas.job_extras import JobExtras, Status, apply_job_extras
+
+from app.services import company_research
 
 Name = Annotated[str, Field(min_length=1, max_length=220)]
 
@@ -76,7 +80,17 @@ class InterviewFields(Fields):
 
     round_number: Annotated[int, Field(ge=1, le=2147483647)] | None = None
 
-    interview_type: Annotated[str, Field(max_length=60)] | None = None
+    questions: list[str] = Field(default_factory=list)
+
+    @field_validator("questions")
+    @classmethod
+    def normalize_questions(cls, questions):
+        return [value for q in questions if (value := re.sub(r"[\s?？]+$", "", q.strip()))]
+
+    @field_validator("location")
+    @classmethod
+    def normalize_location(cls, location):
+        return "Online" if location and location.casefold() == "online" else location
 
     status: Literal[
         "pending", "scheduled", "completed", "cancelled", "rescheduled", "no_show"
@@ -138,7 +152,29 @@ def detail(row):
     result["interviews"] = [
         interview_json(item, expanded=True) for item in row.interviews
     ]
+    result["outreach"] = {
+        draft.kind: draft.as_dict() for draft in db.session.scalars(
+            db.select(OutreachDraft).where(OutreachDraft.application_id == row.id)
+        )
+    }
+    result["research"] = {
+        topic: company_research.public_entry(entry)
+        for topic, entry in (row.research or {}).items() if topic in company_research.TOPICS
+    }
     return result
+
+
+class ResearchTarget(Fields):
+    company: Name
+    position: Name
+
+
+@tracking.post("/applications/<int:app_id>/research/<topic>")
+def research_topic(app_id, topic):
+    target = payload(ResearchTarget)
+    return jsonify(company_research.generate_topic(
+        lambda: owned(app_id, lock=True), topic, target.company, target.position
+    ))
 
 
 def interview_json(item, expanded=False):
@@ -150,7 +186,6 @@ def interview_json(item, expanded=False):
         "end_at",
         "location",
         "meeting_url",
-        "interview_type",
         "round_number",
     )
     if expanded:
@@ -161,7 +196,6 @@ def interview_json(item, expanded=False):
             "interviewer_emails",
             "questions",
             "outcome",
-            "timezone_name",
             "meeting_id",
             "follow_up_at",
             "completed_at",
@@ -272,6 +306,7 @@ def application_detail(app_id):
             and "applied_at" not in values
         ):
             values["applied_at"] = utcnow()
+        old_target = (row.job.company_name_raw, row.job.title)
         apply_job_extras(row.job, values)
         for key, value in values.items():
             if key in JobExtras.model_fields:
@@ -294,6 +329,8 @@ def application_detail(app_id):
                     )
                     row.last_status_at = utcnow()
                 setattr(row, key, value)
+        if old_target != (row.job.company_name_raw, row.job.title):
+            company_research.invalidate(row)
         attach_selected(row)
         for kind, upload in uploads.items():
             title = unique_title(
@@ -312,6 +349,58 @@ def application_detail(app_id):
                 "Complete the resume in the builder or attach a PDF before changing status.",
             )
     return jsonify(detail(row))
+
+
+def document_in_use(key):
+    references = (
+        JobDocument.query.filter_by(document_id=key),
+        JobApplication.query.filter(or_(JobApplication.resume_document_id == key,
+                                       JobApplication.cover_letter_document_id == key)),
+        Interview.query.filter_by(transcript_document_id=key),
+        Resume.query.filter_by(document_id=key),
+        ResumeExport.query.filter_by(document_id=key),
+    )
+    return any(db.session.query(query.exists()).scalar() for query in references)
+
+
+@tracking.delete("/applications/<int:app_id>")
+def delete_application(app_id):
+    backups = {}
+    try:
+        with storage_transaction() as (storage, _):
+            row = owned(app_id, True)
+            job = row.job
+            ids = {row.resume_document_id, row.cover_letter_document_id}
+            ids.update(item.transcript_document_id for item in row.interviews)
+            context = db.session.get(ApplicationResume, row.id)
+            if context:
+                ids.update(key for (key,) in db.session.query(ResumeExport.document_id)
+                           .filter_by(resume_id=context.resume_id))
+                remove_builder(context.resume_id)
+            OutreachDraft.query.filter_by(application_id=row.id).delete()
+            db.session.delete(row)
+            db.session.flush()
+            if not JobApplication.query.filter_by(job_id=job.id).first():
+                ids.update(link.document_id for link in job.documents)
+                db.session.delete(job)
+                db.session.flush()
+            for doc in Document.query.filter(Document.id.in_(ids), Document.user_id == g.owner):
+                if document_in_use(doc.id):
+                    continue
+                if doc.file_url:
+                    key = doc.file_url.lstrip("/")
+                    try:
+                        backups[key] = storage.read(key)
+                    except FileNotFoundError:
+                        pass
+                    else:
+                        storage.delete(key)
+                db.session.delete(doc)
+    except Exception:
+        for key, data in backups.items():
+            storage.save(key, data)
+        raise
+    return "", 204
 
 
 @tracking.delete("/applications/<int:app_id>/attachments/<kind>")
@@ -372,7 +461,10 @@ def save_interview(app_id, interview_id=None):
         item = Interview.query.filter_by(
             id=interview_id, application_id=row.id
         ).first() or abort(404, "Interview unavailable")
-    for key, value in data.model_dump().items():
+    values = data.model_dump()
+    if interview_id is not None and "questions" not in data.model_fields_set:
+        values.pop("questions")
+    for key, value in values.items():
         if value and key in {"start_at", "end_at"}:
             value = value.astimezone(UTC)
         setattr(item, key, value)

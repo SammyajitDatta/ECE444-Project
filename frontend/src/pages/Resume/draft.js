@@ -7,7 +7,18 @@ export const uid = () => crypto.randomUUID()
 const join = (...values) => values.filter(Boolean).join(' · ')
 const date = value => value ? new Date(value + 'T12:00:00').toLocaleDateString('en-CA', { month: 'short', year: 'numeric' }) : ''
 export const section = kind => ({ id: uid(), kind, label: kinds[kind], enabled: true, entries: [] })
-export const line = (text = '', enabled = true) => ({ id: uid(), text, enabled })
+export const line = (text = '') => ({ id: uid(), text, enabled: true })
+
+export function profileLineTexts(kind, item) {
+  if (!item) return []
+  const lines = (item.lines || []).map(({ content }) => content)
+  if (kind === 'educations') {
+    if (item.grade) lines.push('GPA: ' + item.grade)
+    const courses = (item.courses || []).map(c => c.name || c.code).filter(Boolean)
+    if (courses.length) lines.push('Relevant courses: ' + courses.join(', '))
+  }
+  return lines
+}
 
 export function entry(kind, item = {}) {
   const dates = [date(item.start_date || item.issue_date || item.date_received || item.published_at),
@@ -18,16 +29,10 @@ export function entry(kind, item = {}) {
     projects: item.role, competitions: join(item.organizer, item.placement), extracurriculars: join(item.role, item.organization),
     publications: join(item.authors?.join(', '), item.publisher || item.journal_or_venue),
   }
-  const lines = (item.lines || []).map(({ content }) => content)
-  if (kind === 'educations') {
-    if (item.grade) lines.push('GPA: ' + item.grade)
-    const courses = (item.courses || []).map(c => c.name || c.code).filter(Boolean)
-    if (courses.length) lines.push('Relevant courses: ' + courses.join(', '))
-  }
   return { id: uid(), sourceId: item.id, title: item.job_title || item.institution || item.name || item.title || '',
     subtitle: subtitles[kind] || '', dates, location: item.location || '', url: item.project_url || item.repository_url || item.url || item.credential_url || '',
     body: item.description || item.summary || item.abstract || (typeof item.content === 'string' ? item.content : '') || '',
-    rating: kind === 'skills' ? item.proficiency || '' : '', lines: lines.map((t, i) => line(t, i < 3)) }
+    rating: kind === 'skills' ? item.proficiency || '' : '', lines: profileLineTexts(kind, item).slice(0, 3).map(text => line(text)) }
 }
 
 export function newDraft(p) {

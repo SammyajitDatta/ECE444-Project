@@ -39,6 +39,7 @@ class JobApplication(TimestampMixin, db.Model):
     )
     next_action_at = db.Column(db.DateTime(timezone=True))
     follow_up_at = db.Column(db.DateTime(timezone=True))
+    research = db.Column(db.JSON)
     notes = db.Column(db.Text)
     rejection_reason = db.Column(db.Text)
     offer_salary = db.Column(db.Numeric(12, 2))
@@ -96,3 +97,19 @@ class JobApplication(TimestampMixin, db.Model):
         cascade="all, delete-orphan",
         order_by="ApplicationStatusHistory.changed_at",
     )
+
+
+class OutreachDraft(db.Model):
+    __tablename__ = "outreach_drafts"
+    application_id = db.Column(
+        db.BigInteger,
+        db.ForeignKey("job_applications.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    kind = db.Column(db.String(20), primary_key=True)
+    recipient = db.Column(db.String(120), nullable=False)
+    subject = db.Column(db.String(49), nullable=False)
+    body = db.Column(db.Text, nullable=False)
+
+    def as_dict(self):
+        return {"recipient": self.recipient, "subject": self.subject, "body": self.body}
