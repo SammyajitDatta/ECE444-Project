@@ -1,6 +1,9 @@
 import { statuses, label, localTime } from './components/applicationFields.js'
 import JobFields from './components/JobFields.jsx'
-import { useEffect, useState } from 'react'
+import CompanyResearch from './components/CompanyResearch.jsx'
+import { mergePosting } from './components/mergePosting.js'
+import AiDocumentImport from '../../components/AiDocumentImport.jsx'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import './applications.css'
 
@@ -45,7 +48,7 @@ export function ApplicationBoard({ api }) {
   </main>
 }
 
-export function ApplicationDetail({ api, creating = false }) {
+export function ApplicationDetail({ api, creating = false, research = false }) {
   const { id } = useParams()
   const navigate = useNavigate()
   const [params] = useSearchParams()
@@ -86,11 +89,16 @@ export function ApplicationDetail({ api, creating = false }) {
     {row ? <>
       {!creating && <p>{row.company}</p>}<h1>{creating ? 'Add application' : row.position}</h1>
       <section className="editor-card application-flow">
-        <Editor key={version} job={row} api={api} save={save} creating={creating}
-          busy={busy} setBusy={setBusy} onCleared={setRow} onChange={() => setNotice('')}/>
+        {!creating && <nav className="application-tabs" aria-label="Application tabs">
+          <Link to={{ pathname: path, search: params.toString() }} aria-current={!research ? 'page' : undefined}>Details</Link>
+          <Link to={{ pathname: path + '/research', search: params.toString() }} aria-current={research ? 'page' : undefined}>Research company</Link>
+        </nav>}
+        {research ? <CompanyResearch api={api} row={row}/> :
+          <Editor key={version} job={row} api={api} save={save} creating={creating}
+            busy={busy} setBusy={setBusy} onCleared={setRow} onChange={() => setNotice('')}/>}
         {notice && <p role="status" className="success">{notice}</p>}
       </section>
-      {!creating && <div className="editor-actions"><button type="button" disabled={busy} onClick={remove}>Delete application</button></div>}
+      {!creating && !research && <div className="editor-actions"><button type="button" disabled={busy} onClick={remove}>Delete application</button></div>}
     </> : !error && <p role="status">Loading application.</p>}
     {error && <p role="alert" className="auth-error">{error}</p>}
   </main>
@@ -99,6 +107,20 @@ export function ApplicationDetail({ api, creating = false }) {
 function Editor({ job, api, save, creating, busy, setBusy, onCleared, onChange }) {
   const [status, setStatus] = useState(job.status)
   const [error, setError] = useState('')
+  const formRef = useRef(null)
+  const [posting, setPosting] = useState(null)
+  const [importVersion, setImportVersion] = useState(0)
+
+  async function importPosting(source) {
+    const current = new FormData(formRef.current)
+    const parsed = await api('/ai/job', 'POST', source)
+    const merged = mergePosting(current, parsed)
+    for (const key of ['applied_at', 'follow_up_at']) {
+      if (job.id && merged[key]) merged[key] = new Date(merged[key]).toISOString()
+    }
+    setPosting(merged)
+    setImportVersion(version => version + 1)
+  }
   async function submit(event) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
@@ -123,11 +145,18 @@ function Editor({ job, api, save, creating, busy, setBusy, onCleared, onChange }
     catch (err) { setError(err.message) }
     finally { setBusy(false) }
   }
-  return <form onSubmit={submit} onChange={onChange}>
+  return <>
+    <details className="posting-import"><summary>Import job posting</summary>
+      <AiDocumentImport label="Job posting (HTML, text, or PDF)" action="Fill job details"
+        disabled={busy} onBusy={setBusy} importFile={importPosting}/>
+      {importVersion > 0 && <p role="status">Review the imported details before saving.</p>}
+    </details>
+    <form ref={formRef} onSubmit={submit} onChange={onChange}>
     <div className="section-heading"><h2>Application details</h2>
       <button className="primary-action" disabled={busy}>{busy ? 'Saving…' : creating ? 'Add application' : 'Save changes'}</button></div>
-    <JobFields job={job} status={status} onStatus={setStatus} busy={busy} api={api}
+    <JobFields job={{ ...job, ...posting }} version={importVersion} status={status} onStatus={setStatus} busy={busy} api={api}
       onClearing={setBusy} onCleared={onCleared}/>
     {error && <p role="alert" className="auth-error">{error}</p>}
-  </form>
+    </form>
+  </>
 }

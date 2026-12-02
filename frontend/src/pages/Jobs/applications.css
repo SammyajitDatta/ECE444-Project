@@ -56,3 +56,21 @@
 .attachment-dialog li button { width:100%; text-align:left; display:grid; margin:.3rem 0; overflow-wrap:anywhere; }
 .attachment-dialog .attachment-actions { margin-bottom:1rem; }
 .attachment-dialog small { color:var(--color-text-muted); }
+
+.posting-import { margin:.8rem 0; padding:.7rem .9rem; border:1px solid var(--color-border); border-left:3px solid var(--color-primary); border-radius:.5rem; background:var(--color-surface-muted); }
+.posting-import summary { cursor:pointer; color:var(--color-text); font-weight:650; }
+.posting-import .document-import { margin-bottom:0; padding-bottom:0; border:0; }
+.application-tabs { display:flex; align-items:center; gap:.65rem; flex-wrap:wrap; }
+.application-tabs { margin-bottom:1rem; }
+.application-tabs a { border:1px solid var(--color-border); border-radius:.45rem; padding:.5rem .8rem; color:var(--color-text); text-decoration:none; font-weight:600; }
+.application-tabs [aria-current=page] { background:var(--color-surface-muted); color:var(--color-text); border-color:var(--color-primary); }
+.research-topics { display: grid; gap: 1rem; }
+.research-box { min-width: 0; min-height: 0; padding: 1rem; border: 1px solid var(--color-border); border-radius: .6rem; }
+.research-box .section-heading { flex-wrap: wrap; }
+.research-answer { margin-top: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+.research-answer a { text-decoration: underline; }
+.markdown { white-space:normal; }
+.markdown > * { margin:.65rem 0 0; }
+.markdown :is(ul,ol) { padding-inline-start:1.5rem; }
+.markdown li + li { margin-top:.3rem; }
+.markdown a, .board > a { color:var(--color-text); text-decoration:underline; text-underline-offset:.15em; }

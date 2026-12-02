@@ -7,3 +7,6 @@ Flask-JWT-Extended
 python-dotenv
 pypdf
 boto3
+requests
+urllib3
+certifi

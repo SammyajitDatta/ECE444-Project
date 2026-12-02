@@ -19,6 +19,7 @@ from app.routes.tracking_routes import (
     unique_title,
 )
 from app.schemas.job_extras import JobExtras, Status, apply_job_extras
+from app.services import company_research
 from flask import abort, g, jsonify, request
 from pydantic import (
     AwareDatetime,
@@ -108,7 +109,24 @@ def detail(row):
         notes=row.notes,
         follow_up_at=iso(row.follow_up_at),
     )
+    result["research"] = {
+        topic: company_research.public_entry(entry)
+        for topic, entry in (row.research or {}).items() if topic in company_research.TOPICS
+    }
     return result
+
+
+class ResearchTarget(Fields):
+    company: Name
+    position: Name
+
+
+@tracking.post("/applications/<int:app_id>/research/<topic>")
+def research_topic(app_id, topic):
+    target = payload(ResearchTarget)
+    return jsonify(company_research.generate_topic(
+        lambda: owned(app_id, lock=True), topic, target.company, target.position
+    ))
 
 
 @tracking.get("/applications/page")
@@ -187,6 +205,7 @@ def application_detail(app_id):
             and "applied_at" not in values
         ):
             values["applied_at"] = utcnow()
+        old_target = company_research.research_context(row.job)
         apply_job_extras(row.job, values)
         for key, value in values.items():
             if key in JobExtras.model_fields:
@@ -209,6 +228,8 @@ def application_detail(app_id):
                     )
                     row.last_status_at = utcnow()
                 setattr(row, key, value)
+        if old_target != company_research.research_context(row.job):
+            company_research.invalidate(row)
         attach_selected(row)
         for kind, upload in uploads.items():
             title = unique_title(
