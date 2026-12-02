@@ -5,7 +5,13 @@ from unittest.mock import Mock
 
 import pytest
 from app.models import Job, Project, User
-from app.schemas.ai import JobPosting, ProfileBasics, ProfileChanges, ResumeSelection
+from app.schemas.ai import (
+    JobPosting,
+    ProfileBasics,
+    ProfileChanges,
+    ResumeSelection,
+    TemplateBudget,
+)
 from app.schemas.profile import ProjectFields
 from app.services import ai_workflows as workflows
 from werkzeug.exceptions import Conflict, UnprocessableEntity
@@ -145,6 +151,107 @@ def test_tailored_resume_uses_only_selected_evidence(evidence, session, monkeypa
     context = generate.call_args.args[1]
     assert "email" not in context["profile"] and "location" not in context["profile"]["projects"][0]
     assert context["job"]["title"] == "Engineer"
+
+
+@pytest.mark.parametrize("app_id,model_echo", [(None, True), (3, True), (None, False), (3, False)])
+def test_saved_professional_summary_survives_general_and_targeted_generation(evidence, session, monkeypatch, app_id, model_echo):
+    evidence["summary"] = "I develop and test embedded firmware."
+    selection = ResumeSelection(summary=evidence["summary"] if model_echo else None, entries=[{
+        "section": "projects", "source_id": 8, "importance": 3, "course_ids": [], "bullets": [],
+    }])
+    generate = Mock(return_value=selection)
+    monkeypatch.setattr(workflows, "generate", generate)
+    draft, _ = workflows.build_resume(object(), app_id)
+    summary = draft.sections[0]
+    assert (summary.kind, summary.entries[0].body) == ("summary", evidence["summary"])
+    assert generate.call_args.args[1]["professional_summary"] == evidence["summary"]
+    generate.assert_called_once()
+
+
+@pytest.fixture
+def page_budget():
+    return TemplateBudget(main=600, sidebar=0, main_width=480, heading=18, entries={})
+
+
+def test_sparse_selection_offers_distinct_grounded_reserves_only_to_fitter(evidence, session, monkeypatch, page_budget):
+    evidence["experiences"] = [
+        {"id": 1, "job_title": "Firmware Developer", "start_date": "2023-02-01"},
+        {"id": 2, "job_title": "Lab Assistant", "start_date": "2024-01-01", "lines": [
+            {"id": 20, "content": "Ordered supplies"}, {"id": 21, "content": "Tested firmware on an FPGA board"}]},
+        {"id": 3, "job_title": "Cashier", "description": "Reconciled tills"},
+    ]
+    evidence["projects"][0]["description"] = "Validated FPGA firmware."
+    evidence["skills"] = [{"id": 40, "name": "FPGA"}, {"id": 41, "name": "Knitting"}]
+    evidence["educations"] = [{"id": 9, "institution": "University", "courses": [
+        {"id": 1, "name": "FPGA Design"}, {"id": 2, "name": "Poetry"}]}]
+    job = Job(title="Firmware Engineer", requirements_text="FPGA prototyping", company_name_raw="LabCo")
+    monkeypatch.setattr(workflows, "owned", lambda key: SimpleNamespace(job=job))
+    selection = ResumeSelection(summary=None, entries=[{
+        "section": "experiences", "source_id": 1, "importance": 5, "course_ids": [], "bullets": [],
+    }])
+    generate = Mock(return_value=selection)
+    monkeypatch.setattr(workflows, "generate", generate)
+    draft, ranks = workflows.build_resume(object(), 3, budget=page_budget)
+    sections = {section.kind: section.entries for section in draft.sections}
+    assert [role.sourceId for role in sections["experiences"]] == [2, 1]
+    alternate = sections["experiences"][0]
+    assert [line.text for line in alternate.lines] == ["Tested firmware on an FPGA board"]
+    assert ranks[alternate.id]["bullets"][alternate.lines[0].id]["source_id"] == 21
+    assert [s.title for s in sections["skills"]] == ["FPGA"]
+    assert sections["educations"][0].courses == ["FPGA Design"]
+    assert [e.sourceId for e in sections["projects"]] == [8]
+    direct, _ = workflows.build_resume(object(), 3)
+    assert [e.sourceId for section in direct.sections for e in section.entries] == [1]
+
+
+def test_general_resume_recovers_empty_model_selection_from_project_evidence(evidence, session, monkeypatch, page_budget):
+    generate = Mock(return_value=ResumeSelection(summary=None, entries=[]))
+    monkeypatch.setattr(workflows, "generate", generate)
+    draft, _ = workflows.build_resume(object(), budget=page_budget)
+    assert [(s.kind, s.entries[0].sourceId) for s in draft.sections] == [("projects", 8)]
+    assert draft.sections[0].entries[0].lines[0].text == "Cut latency by 10%"
+    generate.assert_called_once()
+
+
+@pytest.mark.parametrize("section,title_field", [("experiences", "job_title"), ("projects", "name")])
+def test_sparse_entry_offers_distinct_relevant_bullets_from_its_own_profile_row(
+    evidence, session, monkeypatch, page_budget, section, title_field
+):
+    evidence[section] = [{"id": 1, title_field: "Firmware validation", "lines": [
+        {"id": 1, "content": "Built a firmware test rig."},
+        {"id": 2, "content": "Built a firmware test rig."},
+        {"id": 3, "content": "Maintained the stockroom."},
+        {"id": 4, "content": "Instrumented firmware for latency measurements."},
+        {"id": 5, "content": "Automated firmware release checks."},
+    ]}]
+    monkeypatch.setattr(workflows, "owned", lambda _: SimpleNamespace(job=Job(title="Firmware Engineer", company_name_raw="LabCo")))
+    selection = ResumeSelection(summary=None, entries=[{
+        "section": section, "source_id": 1, "importance": 5, "course_ids": [],
+        "bullets": [{"line_id": 1, "importance": 4, "compact": None}],
+    }])
+    generate = Mock(return_value=selection)
+    monkeypatch.setattr(workflows, "generate", generate)
+    draft, ranks = workflows.build_resume(object(), 3, budget=page_budget)
+    item = next(s.entries[0] for s in draft.sections if s.kind == section)
+    bullets = [ranks[item.id]["bullets"][line.id] for line in item.lines]
+    assert [(b["source_id"], b["importance"]) for b in bullets] == [(1, 4), (4, 1), (5, 1)]
+    assert [b.line_id for b in selection.entries[0].bullets] == [1]
+    generate.assert_called_once()
+
+
+def test_generated_skills_use_shared_labels_and_keep_unmapped_entries(evidence, session, monkeypatch):
+    names = ["C", "SQL", "C++", "MySQL", "Linux", "SNMP", "SPI", "Git"]
+    indices = [0, 1, 0, 1, 2, 2, None, None]
+    evidence["skills"] = [{"id": i, "name": name} for i, name in enumerate(names, 1)]
+    selection = ResumeSelection(summary=None, skill_groups=["Languages", "Databases", "Platforms"], entries=[
+        {"section": "skills", "source_id": i, "importance": 3, "course_ids": [], "bullets": [], "skill_group_index": group}
+        for i, group in enumerate(indices, 1)
+    ])
+    monkeypatch.setattr(workflows, "generate", Mock(return_value=selection))
+    draft, _ = workflows.build_resume(object())
+    skills = draft.sections[0].entries
+    assert [s.title for s in skills] == names
+    assert [s.subtitle for s in skills] == ["Languages", "Databases"] * 2 + ["Additional skills"] * 4
 
 
 @pytest.mark.parametrize("ids", [[5], [4, 4]])

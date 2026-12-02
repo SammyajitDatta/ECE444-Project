@@ -87,16 +87,40 @@
 .template-dialog{box-sizing:border-box;width:min(36rem,94vw);max-height:82dvh;padding:1rem;border:1px solid var(--color-border);border-radius:.8rem;color:var(--color-text);background:var(--color-surface)}
 .template-dialog::backdrop{background:rgb(15 23 42 / 60%)}
 .template-dialog .resume-styles{margin-top:.8rem;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr))}
-.skill-group{display:grid;gap:.55rem;padding:.7rem;border:1px solid var(--color-border);border-radius:.6rem;background:var(--color-surface-muted)}
-.skill-rows{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,18rem),1fr));gap:.35rem .75rem}
-.skill-rows:empty,.skill-options:empty{display:none}
-.skill-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:.5rem}
-.skill-row label{color:var(--color-text-muted);font-size:.85rem}
-.resume-controls .skill-row input[type=number]{width:3.4rem;padding:.25rem .35rem}
-.skill-options{display:flex;flex-wrap:wrap;gap:.35rem}
+.skill-group-list{min-width:0;border:1px solid var(--color-border);border-radius:.6rem}
+.skill-group+.skill-group{border-top:1px solid var(--color-border)}
+.resume-editor .skill-group-toggle{
+  width:100%;display:grid;grid-template-columns:.55rem fit-content(48%) minmax(0,1fr) auto;
+  align-items:center;gap:.6rem;padding:.5rem .65rem;border:0;text-align:left;background:transparent;
+}
+.skill-group-toggle::before{
+  content:"";width:.35rem;height:.35rem;border:solid currentColor;border-width:0 1.5px 1.5px 0;
+  transform:rotate(-45deg);justify-self:center;
+}
+.skill-group-toggle[aria-expanded=true]::before{transform:rotate(45deg)}
+.skill-group-toggle strong,.skill-group-preview{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.skill-group-preview,.skill-group-toggle small{font-size:.8rem;color:var(--color-text-muted)}
+.skill-group-body{display:grid;gap:.6rem;padding:.1rem .65rem .65rem}
+.skill-group-settings,.skill-edit-fields{display:flex;align-items:end;flex-wrap:wrap;gap:.45rem}
+.skill-group-settings{justify-content:space-between}
+.skill-group-body label{display:grid;gap:.15rem;min-width:0;font-size:.8rem;color:var(--color-text-muted)}
+.skill-group-settings label{flex:0 1 18rem}
+.skill-edit-fields{padding:.45rem;background:var(--color-surface-muted);border-radius:.45rem}
+.skill-edit-fields label:first-child{flex:1 1 9rem}
+.skill-edit-fields input[type=number]{max-width:6rem}
+.resume-controls .skill-group-body input{color:var(--color-text);font-size:.88rem}
+.resume-editor .skill-remove{background:transparent;color:var(--color-error);border-color:transparent}
+.resume-editor .skill-remove:hover:not(:disabled){color:var(--color-error);border-color:var(--color-error)}
+.skill-tags,.skill-options{display:flex;flex-wrap:wrap;gap:.35rem}
+.resume-editor .skill-tags button{
+  display:inline-flex;align-items:center;gap:.35rem;max-width:100%;overflow-wrap:anywhere;
+  padding:.2rem .55rem;border-radius:1rem;font-size:.85rem;background:var(--color-surface-muted);
+}
+.resume-editor .skill-tags button[aria-expanded=true]{color:var(--color-primary);border-color:var(--color-primary);background:var(--color-primary-surface)}
+.skill-add{display:grid;gap:.35rem}
+.skill-add-field{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.4rem}
+.skill-group-body button{font-size:.85rem}
 .resume-editor .skill-options button{font-size:.8rem;padding:.25rem .55rem}
-.resume-controls .skill-row input:not([type=number]),.resume-editor .skill-row button{padding:.3rem .45rem}
-.skill-hint{color:var(--color-text-muted)}
 .resume-controls{min-height:0}
 @media(min-width:761px){
 .resume-workspace{grid-template-areas:"toolbar preview" "controls preview";grid-template-rows:auto minmax(0,1fr)}

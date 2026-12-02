@@ -1,4 +1,5 @@
 import re
+from collections import Counter
 from datetime import date
 from uuid import uuid4
 
@@ -7,7 +8,13 @@ from app.models import User
 from app.models.resume import ApplicationResume, Resume
 from app.routes.application_routes import ApplicationFields, owned
 from app.routes.profile_routes import SECTIONS, apply_fields
-from app.schemas.ai import JobPosting, ProfileChanges, ResumeSelection
+from app.schemas.ai import (
+    JobPosting,
+    ProfileChanges,
+    RankedBullet,
+    ResumeSelection,
+    SelectedEntry,
+)
 from app.schemas.profile import ProfileResponse
 from app.schemas.resume import ResumeDraft
 from app.services.ai_gateway import generate
@@ -350,6 +357,101 @@ def draft_entry(kind, row, lines=()):
     }
 
 
+def resume_candidate_pool(evidence, picks, posting):
+    """Supplement the model's ranked picks with lower-priority profile evidence for the fitter."""
+    def words(text):
+        return " " + " ".join(re.findall(r"[\w+#]+", (text or "").casefold())) + " "
+
+    anchors = set()
+    if posting:
+        target = words(" ".join(posting.get(key) or "" for key in
+                                ("title", "requirements_text", "responsibilities", "preferred_qualifications", "description")))
+        terms = [row["name"] for row in evidence.get("skills", []) if row.get("name")]
+        if posting.get("title"):
+            terms.append(posting["title"])
+        terms.extend(label for pick in picks for label in pick.covers)
+        terms.extend(label for pick in picks for bullet in pick.bullets for label in bullet.covers)
+        generic = {"the", "and", "for", "with", "senior", "junior", "lead", "intern", "manager", "engineer", "developer"}
+        terms.extend(term for term in words(posting.get("title")).split() if len(term) > 2 and term not in generic)
+        anchors = {phrase for term in terms if (phrase := words(term)).strip() and phrase in target}
+
+    def matches(text):
+        normalized = words(text)
+        return sum(phrase in normalized for phrase in anchors)
+
+    def ranked_lines(row):
+        return sorted(((matches(line["content"]), line) for line in row.get("lines", []) if line.get("content")),
+                      key=lambda pair: pair[0], reverse=True)
+
+    candidates = []
+    for pick in picks:
+        if pick.section in {"experiences", "projects"} and len(pick.bullets) < 3:
+            (row,) = selected_rows(evidence.get(pick.section, []), [pick.source_id])
+            bullets = list(pick.bullets)
+            chosen = selected_rows(row.get("lines", []), [bullet.line_id for bullet in bullets])
+            used_text = {norm(line["content"]) for line in chosen}
+            if pick.include_description:
+                used_text.add(norm(row.get("description")))
+            for strength, line in ranked_lines(row):
+                text = norm(line["content"])
+                if text and text not in used_text and (strength or not posting):
+                    bullets.append(RankedBullet(line_id=line["id"], importance=1, compact=None))
+                    used_text.add(text)
+                    if len(bullets) == 3:
+                        break
+            pick = pick.model_copy(update={"bullets": bullets})
+        candidates.append(pick)
+
+    fields = {"experiences": ("job_title",), "projects": ("name", "role"),
+              "educations": ("degree", "program_name", "field_of_study", "institution"), "skills": ("name",)}
+    counts = Counter(pick.section for pick in picks)
+    selected = {(pick.section, pick.source_id) for pick in picks}
+    # Keep the pool small even when a saved profile has dozens of entries.
+    for kind, minimum in (("experiences", 2), ("projects", 1), ("educations", 1), ("skills", 6)):
+        needed = minimum - counts[kind]
+        if needed <= 0 or (kind == "skills" and counts[kind]):
+            continue
+        options = []
+        for row in evidence.get(kind, []):
+            if (kind, row["id"]) in selected:
+                continue
+            heading = " ".join(row.get(key) or "" for key in fields[kind]).strip()
+            body = row.get("description") or ""
+            lines = ranked_lines(row)
+            courses = [c for c in row.get("courses", []) if matches(c.get("name") or c.get("code"))]
+            strength = matches(heading) + matches(body) + sum(score for score, _ in lines[:2]) + len(courses)
+            if (posting and not strength) or not (heading or body or lines or courses):
+                continue
+            selected_lines = [line for score, line in lines if score or not posting][:2]
+            pick = SelectedEntry(
+                section=kind, source_id=row["id"], importance=2, course_ids=[c["id"] for c in courses[:2]],
+                include_description=bool(body and (matches(body) or not selected_lines)),
+                bullets=[{"line_id": line["id"], "importance": 2, "compact": None} for line in selected_lines],
+            )
+            recency = "9999" if row.get("is_current") else row.get("end_date") or row.get("start_date") or ""
+            options.append((strength, recency, pick))
+        options.sort(key=lambda option: option[:2], reverse=True)
+        candidates.extend(pick for _, _, pick in options[:needed])
+    return candidates
+
+
+def generated_skill_labels(picks, group_names):
+    canonical = {}
+    names = {}
+    for index, name in enumerate(group_names):
+        names[index] = canonical.setdefault(norm(name), " ".join(name.split()))
+    labels = {pick.source_id: names.get(pick.skill_group_index, "") for pick in picks if pick.section == "skills"}
+    counts = Counter(labels.values())
+    if "" in counts and len(counts) > 1:
+        additional = canonical.get("additional skills", "Additional skills")
+        if len(counts) > 3 and additional not in counts:
+            # Make room for unmapped skills without assigning them to a false specialty.
+            smallest = min((name for name in reversed(counts) if name), key=counts.get)
+            labels = {key: additional if name == smallest else name for key, name in labels.items()}
+        labels = {key: name or additional for key, name in labels.items()}
+    return labels
+
+
 def build_resume(user, app_id=None, style="academic", budget=None):
     profile = snapshot(user)
     # The header is managed by the builder. Send only evidence for the resume body.
@@ -360,7 +462,8 @@ def build_resume(user, app_id=None, style="academic", budget=None):
         for kind in SECTIONS if kind != "links" and profile.get(kind)
     }
     context = {"profile": evidence, "template": style,
-               "body_font_pt": 12 if style == "engineering" else 11}
+               "body_font_pt": 12 if style == "engineering" else 11,
+               "professional_summary": profile.get("summary") or None, "headline": profile.get("headline") or None}
     if budget:
         context["layout_points"] = budget.model_dump()
     title = "My resume"
@@ -379,10 +482,14 @@ def build_resume(user, app_id=None, style="academic", budget=None):
         abort(422, "Add profile experience, education, projects or skills before generating.")
     db.session.remove()
     selection = generate(
-        """Select evidence for a single-page resume. The frontend will compare layouts using your rankings.
+        """Build a substantial, grounded one-page resume. Use source profile facts for everything you write.
 1. Identify the job's most important requirements. Without a job, target the career direction supported by the profile.
-2. Start with an empty body. Return only entries and details worth showing, including useful alternates just beyond
-   the likely fit. Omission is the cutoff: omit weak, generic or redundant material even if space remains.
+2. Read across the whole work history, projects, education and skills before selecting. When supported, represent
+   2-3 distinct relevant roles. Give the strongest role 2-4 specific bullets and the next role 1-3, prioritizing
+   another role's strongest evidence over a fifth similar bullet from the same role. Include transferable experience,
+   worthwhile projects, relevant courses and credentials. For early-career candidates, draw on project and education
+   detail when paid experience is thin. Avoid duplicate evidence and unrelated filler. A single role is fine when
+   it is the only relevant one. A short profile can yield a short resume.
 3. Score importance from 1 (useful extra) to 5 (indispensable evidence of a major requirement), across ALL sections.
    Score each bullet separately. In covers, use short, consistent labels for the specific job requirements
    evidenced by that item. Reuse the same label across items; use [] if none. On entries, tag only evidence
@@ -390,21 +497,28 @@ def build_resume(user, app_id=None, style="academic", budget=None):
    For example, a project titled "Lab monitor" might cover nothing by title; its FreeRTOS scheduling bullet
    could score 5 and cover ["RTOS"] for a firmware job. Prefer demonstrated results over keyword lists.
    Select relevant skills individually. Include descriptions only when they add distinct evidence.
-   For skills, prefer a few shared categories such as Languages, Frameworks, Databases or Tools.
-   Set skill_group to the same concise label for skills that belong together. Avoid creating a category per skill.
-   Use null for non-skills or when grouping a very short list adds no clarity.
+   Choose up to three broad labels once in skill_groups, then give every skill the zero-based skill_group_index of
+   its group. Combine related specialties, e.g. "Programming Languages" includes scripting, and "Hardware & Networking"
+   can include several related tools. Use fewer groups or [] for a short list. When skill_groups is empty, use
+   null indices. Use null for non-skills. Typically 8-15 relevant skills suffice when the profile supports them.
 4. Budget in PDF points when layout_points is supplied. main and sidebar are available vertical space after the header.
    Entry keys are section:id. Header costs are shared by bullets of that entry, heading costs shared by a section.
    Bullet costs correspond to source lines in order. Courses and single-column skills can share a wrapped line.
    Portrait puts skills and languages in a separate sidebar. Academic and Engineering use one column.
+   With layout_points, return a ranked pool of about one and a half pages when enough useful evidence exists.
+   The fitter needs alternate roles, projects and bullets to fill space after it measures the actual text.
+   Without layout_points, select the final one-page body directly and leave out overflow candidates.
 5. Use only IDs from the indicated source entry. Return entries in intended display order; within work and education
    put current and recent entries first. List strongest bullets and most relevant courses first.
 6. compact is optional: use null for a good original bullet. Otherwise lightly shorten it or use **bold** on one
    meaningful term. Preserve attribution, action, scope, technologies and outcome. Never invent numbers or borrow
    facts from the posting. The original remains available to the fitter.
-7. Default summary to null. Only for a specified job, optionally write one short original, factual summary if it
-   explains a useful connection across the selected evidence. It is a last-priority option for unused space.
-   Do not write contact information, locations, objectives or generic filler.""",
+7. Include a professional summary for both general and targeted resumes when the profile supports one. Write
+   1-2 concise sentences (roughly 25-45 words) connecting the candidate's background and specific strengths.
+   Use or lightly tailor professional_summary when supplied; a good existing summary can be returned verbatim.
+   Otherwise synthesize it from their actual roles, projects, education and skills. Use null only if there is too
+   little evidence for a meaningful summary. Do not assume titles, years of experience, outcomes or credentials.
+   Do not describe the employer's desired qualifications as the candidate's or write generic objectives.""",
         context,
         ResumeSelection,
     )
@@ -415,7 +529,7 @@ def build_resume(user, app_id=None, style="academic", budget=None):
             sections[kind] = {
                 "id": str(uuid4()),
                 "kind": kind,
-                "label": {"educations": "Education", "experiences": "Experience"}.get(
+                "label": {"summary": "Professional Summary", "educations": "Education", "experiences": "Experience"}.get(
                     kind, kind.replace("_", " ").title()
                 ),
                 "enabled": True,
@@ -424,11 +538,15 @@ def build_resume(user, app_id=None, style="academic", budget=None):
         sections[kind]["entries"].append(entry)
 
     priorities = {}
-    if app_id and selection.summary and selection.summary.casefold() != (profile.get("summary") or "").strip().casefold():
-        add("summary", draft_entry("summary", {"summary": selection.summary}))
+    summary = selection.summary or (profile.get("summary") or "").strip()
+    if summary:
+        add("summary", draft_entry("summary", {"summary": summary}))
     seen = set()
-    skill_labels = {}
-    for pick in selection.entries:
+    picks = selection.entries
+    if budget or not picks:
+        picks = resume_candidate_pool(evidence, picks, context.get("job"))
+    skill_labels = generated_skill_labels(picks, selection.skill_groups)
+    for pick in picks:
         source = (pick.section, pick.source_id)
         if source in seen:
             abort(422, "The generated resume repeated an entry.")
@@ -438,9 +556,8 @@ def build_resume(user, app_id=None, style="academic", budget=None):
             r["content"] for r in selected_rows(row.get("lines", []), [b.line_id for b in pick.bullets])
         ]
         selected = draft_entry(pick.section, row, lines)
-        if pick.section == "skills" and pick.skill_group:
-            label = " ".join(pick.skill_group.split())
-            selected["subtitle"] = skill_labels.setdefault(label.casefold(), label)
+        if pick.section == "skills":
+            selected["subtitle"] = skill_labels[pick.source_id]
         selected["location"] = ""
         ranking = {"importance": pick.importance, "covers": pick.covers, "bullets": {}}
         for line, choice in zip(selected["lines"], pick.bullets):
@@ -461,6 +578,11 @@ def build_resume(user, app_id=None, style="academic", budget=None):
         if not pick.include_description:
             selected["body"] = ""
         add(pick.section, selected)
+    reserve_kinds = {pick.section for pick in picks[len(selection.entries):]}
+    for kind in {"experiences", "educations"} & reserve_kinds:
+        recency = {row["id"]: (bool(row.get("is_current")), row.get("start_date") or
+                               row.get("end_date") or row.get("expected_graduation_date") or "") for row in evidence[kind]}
+        sections[kind]["entries"].sort(key=lambda entry: recency[entry["sourceId"]], reverse=True)
     if not seen:
         abort(422, "No relevant profile evidence was selected. Add details and try again.")
     contact = {

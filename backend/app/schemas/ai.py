@@ -1,6 +1,6 @@
 from functools import reduce
 from operator import or_
-from typing import Literal
+from typing import Annotated, Literal
 
 from app.routes.profile_routes import SECTIONS
 from app.schemas.job_extras import SalaryCurrency, SalaryPeriod
@@ -99,7 +99,7 @@ class RankedBullet(Output):
 
 class SelectedEntry(Output):
     section: Literal[tuple(SECTIONS)]
-    skill_group: str | None = Field(default=None, max_length=64)
+    skill_group_index: int | None = Field(default=None, ge=0, le=2)
     source_id: int
     include_description: bool = True
     bullets: list[RankedBullet]
@@ -110,6 +110,7 @@ class SelectedEntry(Output):
 
 class ResumeSelection(Output):
     summary: str | None
+    skill_groups: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(default_factory=list, max_length=3)
     entries: list[SelectedEntry]
 
 

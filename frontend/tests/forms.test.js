@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { act, createElement } from 'react'
+import { act, createElement, useState } from 'react'
 import domino from 'domino'
 import AiDocumentImport from '../src/components/AiDocumentImport.jsx'
 import Outreach from '../src/pages/Jobs/components/Outreach.jsx'
@@ -8,6 +8,7 @@ import CompanyResearch from '../src/pages/Jobs/components/CompanyResearch.jsx'
 import { sortedInterviews } from '../src/pages/Jobs/Interviews.jsx'
 import { mergePosting } from '../src/pages/Jobs/components/mergePosting.js'
 import { displayValue, parseValue, splitLines } from '../src/pages/Profile/sections.js'
+import SkillGroups from '../src/pages/Resume/SkillGroups.jsx'
 
 async function mount(t, Component, props) {
   const window = domino.createWindow('<html><body><main></main></body></html>')
@@ -134,6 +135,50 @@ test('a failed profile import keeps the file for retry and defaults to merging',
     }
     assert.equal(form.reset.mock.callCount(), 1)
     assert.ok(!ui.find('[role=alert]'))
+  } finally { await ui.unmount() }
+})
+
+test('skill groups open one at a time and retain profile and custom skills in older drafts', async t => {
+  const profile = { skills: [{ id: 15, name: 'Python', proficiency: 4 }] }
+  let saved
+  function Skills() {
+    const [section, setSection] = useState({ id: 'section', entries: [
+      { id: 'cpp', title: 'C++', subtitle: 'Languages', rating: 5 },
+      { id: 'linux', title: 'Linux', subtitle: 'Systems' },
+    ] })
+    return createElement(SkillGroups, { section, profile, proficiency: true, change: patch => {
+      saved = { ...section, ...patch }
+      setSection(saved)
+    } })
+  }
+  const ui = await mount(t, Skills)
+  try {
+    const groups = ui.window.document.querySelectorAll('.skill-group-toggle')
+    assert.equal(groups.length, 2)
+    assert.ok(!ui.find('.skill-group-body'))
+    await ui.fire(groups[0], 'click')
+    await ui.fire(ui.find('[aria-label="Edit C++"]'), 'click')
+    assert.equal(ui.find('input[type=number]').value, '5')
+    await ui.fire(groups[1], 'click')
+    assert.ok(!ui.find('input[type=number]'))
+    assert.equal(ui.window.document.querySelectorAll('.skill-group-body').length, 1)
+    const search = ui.find('[aria-label="Find or add a skill"]')
+    async function type(value) {
+      Object.getOwnPropertyDescriptor(ui.window.HTMLInputElement.prototype, 'value').set.call(search, value)
+      await ui.fire(search, 'input')
+    }
+    await type('py')
+    await ui.fire(ui.find('[aria-label="Matching profile skills"] button'), 'click')
+    assert.deepEqual(saved.entries, [])
+    assert.equal(saved.groups[0].skills[0].title, 'C++')
+    assert.equal(saved.groups[1].skills[0].sourceId, 15)
+    assert.equal(saved.groups[1].skills[0].rating, 4)
+    await type('Hardware bring-up')
+    await ui.fire(ui.find('.skill-add-field button'), 'click')
+    assert.equal(saved.groups[1].skills[0].title, 'Hardware bring-up')
+    await ui.fire(ui.find('[aria-label="Edit Hardware bring-up"]'), 'click')
+    await ui.fire(ui.find('[aria-label="Remove Hardware bring-up"]'), 'click')
+    assert.deepEqual(saved.groups[1].skills.map(skill => skill.title), ['Python', 'Linux'])
   } finally { await ui.unmount() }
 })
 
