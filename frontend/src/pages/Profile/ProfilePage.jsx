@@ -3,6 +3,7 @@ import { NavLink, Navigate, useParams } from 'react-router'
 import { profileClient } from '../../api/profile.js'
 import ProfileHeadshot from './components/ProfileHeadshot.jsx'
 import EntryForm from './components/EntryForm.jsx'
+import AiDocumentImport from '../../components/AiDocumentImport.jsx'
 import { sections } from './sections.js'
 import './profile.css'
 
@@ -70,6 +71,8 @@ export default function ProfilePage({ token, onUserChange, onExpired }) {
   const { section = 'basics' } = useParams()
   const api = useMemo(() => profileClient(token), [token])
   const [profile, setProfile] = useState(null)
+  const [importVersion, setImportVersion] = useState(0)
+  const [importMessage, setImportMessage] = useState('')
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
@@ -103,10 +106,23 @@ export default function ProfilePage({ token, onUserChange, onExpired }) {
   }
   if (!Object.hasOwn(sections, section)) return <Navigate to="/profile" replace />
   return <main className="workspace"><h1>Your profile</h1>
+    <details className="editor-card profile-import"><summary>Upload existing resume or master resume</summary>
+    <AiDocumentImport label="Resume file" action="Fill profile" disabled={!profile} allowProfileReplacement
+      onBusy={busy => { if (busy) setImportMessage('') }}
+      importFile={async data => {
+        const result = await mutate('/import', 'POST', data)
+        setProfile(result.profile)
+        onUserChange(result.profile)
+        setImportVersion(v => v + 1)
+        setImportMessage(data.get('mode') === 'replace' ? 'Profile sections replaced from your resume.' : result.changes.length
+          ? 'Profile updated.'
+          : 'Your profile already includes these details.')
+      }}/>
+    {importMessage && <small role="status">{importMessage}</small>}</details>
     <div className="profile-layout"><nav className="section-nav" aria-label="Profile sections">{Object.entries(sections).map(([key, { label }]) =>
       <NavLink key={key} end to={key === 'basics' ? '/profile' : '/profile/' + key}>{label}</NavLink>
     )}</nav>
-    {profile ? <SectionEditor key={section} section={section} profile={profile} save={save} remove={remove}>
+    {profile ? <SectionEditor key={section + importVersion} section={section} profile={profile} save={save} remove={remove}>
       {section === 'basics' && <ProfileHeadshot api={api} photoKey={profile.headshot_key}
         onChange={headshot_key => setProfile(prev => ({ ...prev, headshot_key }))} />}
     </SectionEditor> :

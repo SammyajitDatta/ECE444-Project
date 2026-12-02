@@ -49,7 +49,11 @@ function ResearchBox({ api, row, topic, title }) {
       </button></div>
     {entry?.outdated && <p><strong>Outdated</strong> · Researched for {entry.result.position} at {entry.result.company}</p>}
     {error && <p role="alert" className="auth-error">{error}</p>}
-    {entry?.result && <ResearchAnswer result={entry.result}/>}
+    {topic === 'questions' && saved && (entry.result.questions.length
+      ? <ul>{entry.result.questions.map(({ question, url, title }) =>
+          <li key={question}>{question} <a href={url} target="_blank" rel="noreferrer">{title}</a></li>)}</ul>
+      : <p>No relevant reported interview questions were found for {row.position} at {row.company}.</p>)}
+    {topic !== 'questions' && entry?.result && <ResearchAnswer result={entry.result}/>}
   </section>
 }
 

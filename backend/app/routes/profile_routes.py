@@ -57,7 +57,10 @@ SECTIONS = {
 @profile_bp.before_request
 @jwt_required(locations=["headers"])
 def load_user():
-    lock = request.method in {"POST", "PATCH", "DELETE"}
+    lock = (
+        request.method in {"POST", "PATCH", "DELETE"}
+        and request.endpoint != "profile.import_resume_upload"
+    )
     g.user = db.session.get(models.User, int(get_jwt_identity()), with_for_update=lock)
     if not g.user or not g.user.is_active:
         abort(403, "Account unavailable")

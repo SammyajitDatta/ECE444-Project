@@ -3,16 +3,32 @@ from datetime import date
 from uuid import uuid4
 
 from app.extensions import db
+from app.models import User
 from app.models.resume import ApplicationResume, Resume
 from app.routes.application_routes import ApplicationFields, owned
-from app.routes.profile_routes import SECTIONS
-from app.schemas.ai import JobPosting, ResumeSelection
-from app.schemas.profile import ProfileResponse
+from app.routes.profile_routes import SECTIONS, apply_fields
+from app.schemas.ai import JobPosting, ProfileChanges, ResumeSelection
+from app.schemas.profile import ProfileResponse, UserFields
 from app.schemas.resume import ResumeDraft
 from app.services.ai_gateway import generate
 from app.services.public_posting import hiring_target_range
 from flask import abort
 from pydantic import ValidationError
+
+IDENTITY = {
+    "skills": ("name",),
+    "languages": ("name",),
+    "projects": ("name",),
+    "educations": ("institution", "degree", "program_name"),
+    "experiences": ("organization_name", "job_title", "start_date"),
+    "certifications": ("name", "issuing_organization"),
+    "awards": ("title", "issuer"),
+    "competitions": ("name", "organizer"),
+    "extracurriculars": ("name", "organization"),
+    "publications": ("title",),
+    "links": ("url",),
+    "custom_sections": ("title",),
+}
 
 
 def parse_job(document):
@@ -99,8 +115,153 @@ def complete_rate_units(posting, text):
             posting["salary_currency"] = posting["salary_currency"] or currency
 
 
+def norm(value):
+    return " ".join(str(value or "").casefold().split())
+
+
+def merge_fields(current, incoming):
+    changes = {}
+    for key, value in incoming.items():
+        if value is None or value == "" or value == []:
+            continue
+        old = current.get(key)
+        if key in {"courses", "lines"}:
+            rows = [dict(row) for row in old or []]
+            identity = ("code", "name") if key == "courses" else ("content",)
+            for addition in value:
+                addition = {
+                    k: v for k, v in addition.items() if v is not None and k != "id"
+                }
+                if not any(norm(addition.get(k)) for k in identity):
+                    abort(422, "A course or bullet is missing its identifying text.")
+                match = next(
+                    (
+                        row
+                        for row in rows
+                        if any(
+                            norm(addition.get(k))
+                            and norm(addition[k]) == norm(row.get(k))
+                            for k in identity
+                        )
+                    ),
+                    None,
+                )
+                if match is None:
+                    rows.append(addition)
+                else:
+                    match.update(merge_fields(match, addition))
+            if rows != (old or []):
+                changes[key] = rows
+        elif isinstance(value, list):
+            merged = list(old or [])
+            for entry in value:
+                if entry not in merged:
+                    merged.append(entry)
+            if merged != (old or []):
+                changes[key] = merged
+        elif old is None or old == "":
+            changes[key] = value
+    return changes
+
+
 def snapshot(user):
     return ProfileResponse.model_validate(user).model_dump(mode="json")
+
+
+def import_profile(user, document, *, replace=False):
+    owner = user.id
+    before = snapshot(user)
+    db.session.remove()
+    if replace:
+        instructions = (
+            "Extract the complete contents of every supported profile section from this master resume. "
+            "Skip basic information and the header. Include all distinct entries, achievement lines, "
+            "courses, additional links and custom sections. Supply identifying fields for each entry. "
+            "Set existing_id to null and leave award link IDs empty. Use null for unknown details. "
+            "Do not infer precise dates or ratings."
+        )
+        context = {}
+    else:
+        instructions = "Compare the resume against every current profile section. Return only missing facts. Match existing entries by identity, including equivalent wording. Set existing_id to their supplied id, or null for basics and genuinely new entries. Supply identifying fields for new entries. Other unknown or unchanged fields are null. Add distinct achievement lines and courses. Use only existing owned IDs for award links. Do not infer precise dates or ratings. Return an empty list when nothing is missing."
+        context = {"profile": {key: value for key, value in before.items() if key != "headshot_key"}}
+    plan = generate(instructions, context, ProfileChanges, document)
+    user = db.session.scalar(db.select(User).where(User.id == owner).with_for_update())
+    if user is None or before != snapshot(user):
+        abort(
+            409,
+            "Your profile changed during import. Import again against the updated profile.",
+        )
+    changes = plan.changes
+    if replace:
+        changes = [change for change in changes if change.section != "basics"]
+        if not changes:
+            abort(422, "No profile entries were found in this resume. Your profile was kept.")
+        for change in changes:
+            if change.existing_id is not None or (
+                change.section == "awards" and (change.values.education_ids or change.values.competition_ids)
+            ):
+                abort(422, "The imported data contains an unexpected profile reference.")
+        for section in SECTIONS:
+            getattr(user, section).clear()
+        db.session.flush()
+    applied = []
+    for change in changes:
+        section = change.section
+        incoming = change.values.model_dump(mode="json", exclude_none=True)
+        if section == "basics":
+            item, contract = user, UserFields
+            if change.existing_id is not None:
+                abort(422, "Invalid profile reference.")
+            current = {k: getattr(user, k) for k in contract.model_fields}
+        else:
+            model, contract, response = SECTIONS[section]
+            rows = model.query.filter_by(user_id=user.id).all()
+            if change.existing_id is not None:
+                item = next((row for row in rows if row.id == change.existing_id), None)
+                if item is None:
+                    abort(422, "The import refers to an unavailable profile entry.")
+            else:
+                keys = IDENTITY[section]
+                if not norm(incoming.get(keys[0])):
+                    abort(422, "A new profile entry lacks identifying information.")
+                item = next(
+                    (
+                        row
+                        for row in rows
+                        if all(
+                            norm(getattr(row, k)) == norm(incoming.get(k)) for k in keys
+                        )
+                    ),
+                    None,
+                )
+            current = (
+                response.model_validate(item).model_dump(mode="json") if item else {}
+            )
+            if item is None:
+                item = model(user_id=user.id)
+        patch = merge_fields(current, incoming)
+        if not patch:
+            continue
+        baseline = {k: v for k, v in current.items() if k in contract.model_fields}
+        try:
+            fields = contract.model_validate(baseline | patch).model_dump(
+                include=set(patch)
+            )
+        except ValidationError:
+            abort(422, "The imported details failed profile validation.")
+        apply_fields(item, fields)
+        db.session.add(item)
+        db.session.flush()
+        applied.append(
+            {
+                "section": section,
+                "id": item.id,
+                "operation": "update" if current else "add",
+                "values": patch,
+            }
+        )
+    db.session.commit()
+    return {"changes": applied, "profile": snapshot(user)}
 
 
 def join(*values):

@@ -6,8 +6,7 @@ from flask import abort, current_app
 
 TOPICS = {
     "company": "Summarize the company's business, products or services, and customers using official sources.",
-    "questions": "Find common interview questions for this employer and role. Distinguish questions reported "
-    "by candidates from suggested practice questions. Never invent a candidate report.",
+    "questions": "Reported interview questions",
     "culture": "Summarize workplace culture and employee sentiment, including recurring positives and "
     "criticisms. Distinguish employer claims from independent reviews. Qualify team differences, "
     "recency and small samples. Only describe consensus supported by multiple accounts.",
@@ -33,10 +32,14 @@ def invalidate(row):
     }
 
 
-def public_entry(entry):
+def public_entry(entry, topic=None):
+    result = entry.get("result")
+    if topic == "questions" and result and "questions" not in result:
+        # Older answers combined reported questions and practice suggestions.
+        result = None
     return {
-        "result": entry.get("result"),
-        "outdated": bool(entry.get("result")) and (
+        "result": result,
+        "outdated": bool(result) and (
             entry.get("outdated", False) or entry.get("version") != RESEARCH_VERSION
         ),
         "pending": entry.get("expires", 0) > time(),
@@ -59,9 +62,10 @@ def generate_topic(load_locked, topic, company, position):
     if (company, position) != (row.job.company_name_raw, row.job.title):
         abort(409, "The application changed. Reload it before researching.")
     entry = (row.research or {}).get(topic, {})
-    if entry.get("result") and not public_entry(entry)["outdated"]:
+    public = public_entry(entry, topic)
+    if public["result"] and not public["outdated"]:
         abort(409, "Research is already saved for this company and position.")
-    if public_entry(entry)["pending"]:
+    if public["pending"]:
         abort(409, "Research is already in progress.")
     token = uuid4().hex
     context = research_context(row.job)
@@ -69,7 +73,10 @@ def generate_topic(load_locked, topic, company, position):
     store_entry(row, topic, {**entry, "token": token, "expires": time() + 180})
     try:
         repository = current_app.extensions["ai_repository"]
-        result = repository.research(TOPICS[topic], context)
+        if topic == "questions":
+            result = repository.interview_questions(context)
+        else:
+            result = repository.research(TOPICS[topic], context)
     except Exception:
         row = load_locked()
         if (row.research or {}).get(topic, {}).get("token") == token:
@@ -84,4 +91,4 @@ def generate_topic(load_locked, topic, company, position):
         abort(409, "The application changed during research. Reload the research tab.")
     entry = {"result": {**result, "company": company, "position": position}, "version": RESEARCH_VERSION}
     store_entry(row, topic, entry)
-    return public_entry(entry)
+    return public_entry(entry, topic)

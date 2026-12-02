@@ -1,8 +1,11 @@
+from functools import reduce
+from operator import or_
 from typing import Literal
 
 from app.routes.profile_routes import SECTIONS
 from app.schemas.job_extras import SalaryCurrency, SalaryPeriod
-from pydantic import BaseModel, ConfigDict, Field
+from app.schemas.profile import UserFields
+from pydantic import BaseModel, ConfigDict, Field, create_model
 
 
 class Output(BaseModel):
@@ -24,6 +27,38 @@ class JobPosting(Output):
     requirements_text: str | None
     preferred_qualifications: str | None
     benefits: str | None
+
+
+def change_type(section, contract):
+    fields = {}
+    for key, field in contract.model_fields.items():
+        if key in {"email", "position"}:
+            continue
+        annotation = field.rebuild_annotation()
+        if section == "custom_sections" and key == "content":
+            annotation = str
+        fields[key] = (annotation | None, ...)
+    values = create_model(contract.__name__ + "Import", __base__=Output, **fields)
+    return create_model(
+        section.title() + "Change",
+        __base__=Output,
+        section=(Literal[section], ...),
+        existing_id=(int | None, ...),
+        values=(values, ...),
+    )
+
+
+variants = [change_type("basics", UserFields)]
+variants.extend(
+    change_type(section, fields) for section, (_, fields, _) in SECTIONS.items()
+)
+
+
+ProfileChange = reduce(or_, variants)
+
+
+class ProfileChanges(Output):
+    changes: list[ProfileChange]
 
 
 class EntryCost(Output):
