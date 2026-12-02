@@ -1,5 +1,8 @@
 # ApplyPilot Requirements Documentation
 
+## Deployment
+The deployment can be found [here](https://apply-pilot-frontend.vercel.app/).
+
 ## Goal
 
 ApplyPilot helps job seekers prepare, organize, and follow up on applications for specific roles. An applicant maintains a master professional profile, saves a job posting, and chooses a built-in layout to generate an editable one-page resume from relevant profile material. They can revise the draft, export it as PDF or Word, and keep the submitted PDF with the application. The same application record brings together status, supporting documents, interview rounds, cited company research, and editable outreach drafts. The applicant reviews the material and sends it to the employer.
