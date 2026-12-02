@@ -5,3 +5,5 @@ psycopg[binary]
 pydantic[email]>=2,<3
 Flask-JWT-Extended
 python-dotenv
+pypdf
+boto3

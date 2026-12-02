@@ -1,16 +1,30 @@
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, time
+from io import BytesIO
+from pathlib import PureWindowsPath
 
 from app.extensions import db
-from app.models import Company, Job, JobApplication, User
+from app.models import (
+    Company,
+    Document,
+    Job,
+    JobApplication,
+    JobDocument,
+    User,
+)
 from app.models.common import normalize_name, utcnow
+from app.repos.storage_repository import get_storage_repository
 from app.schemas.job_extras import JobExtras, Status, apply_job_extras
-from flask import Blueprint, g, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request, send_file
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from pydantic import AwareDatetime, TypeAdapter, ValidationError
+from pypdf import PdfReader
 from sqlalchemy.dialects.postgresql import insert
 from werkzeug.exceptions import HTTPException, abort
 
 tracking = Blueprint("tracking", __name__, url_prefix="/api")
+TYPES = ("resume",)
+MAX_PDF_BYTES = 20 * 1024 * 1024
 
 
 @tracking.before_request
@@ -20,6 +34,7 @@ def authenticate():
     if not user or not user.is_active:
         abort(403, "Account unavailable")
     g.owner = user.id
+    request.max_content_length = MAX_PDF_BYTES + 1024 * 1024
 
 
 @tracking.errorhandler(HTTPException)
@@ -34,6 +49,150 @@ def required_text(field):
     return value
 
 
+def pdf_upload(field):
+    files = request.files.getlist(field)
+    if len(files) != 1:
+        abort(400, f"Expected one PDF for {field}")
+    upload = files[0]
+    name = PureWindowsPath(upload.filename or "").name
+    if not name.lower().endswith(".pdf") or len(name) > 255 or "\0" in name:
+        abort(400, f"{field} requires a PDF filename of at most 255 characters")
+    data = upload.read(MAX_PDF_BYTES + 1)
+    if len(data) > MAX_PDF_BYTES:
+        abort(413, f"{field} exceeds 20 MiB")
+    if not data.startswith(b"%PDF-"):
+        abort(400, f"{field} must contain a valid PDF")
+    try:
+        reader = PdfReader(BytesIO(data), strict=True)
+        reader.trailer["/Root"]
+    except Exception:  # noqa: BLE001 - malformed PDFs can fail in several parser backends
+        abort(400, f"{field} must contain a readable PDF")
+    return name, data
+
+
+@contextmanager
+def storage_transaction():
+    storage = get_storage_repository()
+    keys = []
+    try:
+        db.session.execute(
+            db.select(User.id).where(User.id == g.owner).with_for_update()
+        ).scalar_one()
+        yield storage, keys
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        for key in keys:
+            try:
+                storage.delete(key)
+            except Exception:
+                current_app.logger.exception(
+                    "Could not remove uncommitted upload %s", key
+                )
+        raise
+
+
+def save_document(kind, title, upload, storage, keys):
+    filename, data = upload
+    doc = Document(
+        user_id=g.owner,
+        document_type=kind,
+        title=title,
+        original_filename=filename,
+        mime_type="application/pdf",
+        file_size_bytes=len(data),
+    )
+    db.session.add(doc)
+    db.session.flush()
+    key = f"{kind}/{doc.id}"
+    doc.file_url = "/" + key
+    keys.append(key)
+    storage.save(key, data)
+    return doc
+
+
+def document_json(doc):
+    return {
+        "id": doc.id,
+        "title": doc.title,
+        "document_type": doc.document_type,
+        "original_filename": doc.original_filename,
+        "file_url": doc.file_url,
+    }
+
+
+@tracking.get("/documents")
+def documents():
+    docs = Document.query.filter_by(user_id=g.owner).order_by(Document.id.desc())
+    if kind := request.args.get("type"):
+        docs = docs.filter_by(document_type=kind)
+    return jsonify([document_json(doc) for doc in docs])
+
+
+@tracking.get("/documents/<int:document_id>/download")
+def download(document_id):
+    doc = Document.query.filter_by(id=document_id, user_id=g.owner).first()
+    if not doc or not doc.file_url:
+        abort(404, "Document unavailable")
+    try:
+        data = get_storage_repository().read(doc.file_url.lstrip("/"))
+    except FileNotFoundError:
+        abort(404, "Document unavailable")
+    return send_file(
+        BytesIO(data),
+        mimetype="application/pdf",
+        as_attachment=True,
+        download_name=doc.original_filename or f"{doc.id}.pdf",
+    )
+
+
+def unique_title(base):
+    base = base[:220]
+    names = set(
+        db.session.scalars(
+            db.select(Document.title).where(
+                Document.user_id == g.owner,
+                Document.title.startswith(base[:200], autoescape=True),
+            )
+        )
+    )
+    title = base
+    number = 0
+    while title in names:
+        number += 1
+        suffix = f"_{number}"
+        title = base[: 220 - len(suffix)] + suffix
+    return title
+
+
+def attach_document(application, doc):
+    # Replace the attachment in this slot while preserving every PDF in Documents.
+    job = application.job
+    for link in list(job.documents):
+        if link.document.document_type == doc.document_type:
+            if link.document_id == doc.id:
+                return
+            db.session.delete(link)
+    db.session.add(
+        JobDocument(
+            user_id=g.owner, job_id=job.id, document_id=doc.id, display_name=doc.title
+        )
+    )
+
+
+def attach_selected(application):
+    for kind in TYPES:
+        field = kind + "_document_id"
+        if field not in request.form:
+            continue
+        if kind in request.files:
+            abort(400, "Choose either a saved document or a file for each slot.")
+        doc = Document.query.filter_by(
+            id=request.form.get(field, type=int), user_id=g.owner, document_type=kind
+        ).first_or_404()
+        attach_document(application, doc)
+
+
 def application_json(application):
     job = application.job
     return dict(
@@ -44,6 +203,7 @@ def application_json(application):
         description=job.description,
         **{key: getattr(job, key) for key in JobExtras.model_fields},
         status=application.status,
+        documents=[document_json(link.document) for link in job.documents],
     )
 
 
@@ -82,49 +242,58 @@ def create_application():
     except ValidationError as error:
         abort(400, str(error))
     company, position = required_text("company"), required_text("position")
-    matched = resolve_company(company)
-    location = request.form.get("location", "").strip()
-    if len(location) > 220:
-        abort(400, "Location must be at most 220 characters")
-    job = Job(
-        user_id=g.owner,
-        company_id=matched.id,
-        company_name_raw=matched.name,
-        title=position,
-        location=location or None,
-        description=request.form.get("description") or None,
-        source_url=request.form.get("source_url") or None,
-    )
-    raw = {
-        key: request.form[key] or None
-        for key in JobExtras.model_fields
-        if key in request.form
-    }
-    try:
-        extras = JobExtras.model_validate(raw)
-        applied = request.form.get("applied_date")
-        applied_at = applied_at or (
-            datetime.combine(date.fromisoformat(applied), time.min, UTC)
-            if applied
-            else utcnow()
-            if status == "applied"
-            else None
+    if set(request.files).difference(TYPES):
+        abort(400, "Only a resume PDF can be attached")
+    uploads = {kind: pdf_upload(kind) for kind in TYPES if kind in request.files}
+    with storage_transaction() as (storage, keys):
+        matched = resolve_company(company)
+        location = request.form.get("location", "").strip()
+        if len(location) > 220:
+            abort(400, "Location must be at most 220 characters")
+        job = Job(
+            user_id=g.owner,
+            company_id=matched.id,
+            company_name_raw=matched.name,
+            title=position,
+            location=location or None,
+            description=request.form.get("description") or None,
+            source_url=request.form.get("source_url") or None,
         )
-    except (ValidationError, ValueError) as error:
-        abort(400, str(error))
-    apply_job_extras(job, extras.model_dump())
-    db.session.add(job)
-    db.session.flush()
-    application = JobApplication(
-        user_id=g.owner,
-        job_id=job.id,
-        status=status,
-        applied_at=applied_at if status not in {"pending", "draft"} else None,
-        follow_up_at=follow_up_at,
-        notes=request.form.get("notes") or None,
-    )
-    db.session.add(application)
-    db.session.commit()
+        raw = {
+            key: request.form[key] or None
+            for key in JobExtras.model_fields
+            if key in request.form
+        }
+        try:
+            extras = JobExtras.model_validate(raw)
+            applied = request.form.get("applied_date")
+            applied_at = applied_at or (
+                datetime.combine(date.fromisoformat(applied), time.min, UTC)
+                if applied
+                else utcnow()
+                if status == "applied"
+                else None
+            )
+        except (ValidationError, ValueError) as error:
+            abort(400, str(error))
+        apply_job_extras(job, extras.model_dump())
+        db.session.add(job)
+        db.session.flush()
+        application = JobApplication(
+            user_id=g.owner,
+            job_id=job.id,
+            status=status,
+            applied_at=applied_at if status not in {"pending", "draft"} else None,
+            follow_up_at=follow_up_at,
+            notes=request.form.get("notes") or None,
+        )
+        db.session.add(application)
+        attach_selected(application)
+        prefix = "_".join(f"{matched.name} {position}".split())
+        for kind, upload in uploads.items():
+            title = unique_title(f"{prefix[: 219 - len(kind)]}_{kind}")
+            doc = save_document(kind, title, upload, storage, keys)
+            attach_document(application, doc)
     return jsonify(application_json(application)), 201
 
 

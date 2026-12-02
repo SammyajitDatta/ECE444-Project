@@ -41,3 +41,9 @@ class User(TimestampMixin, db.Model):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+
+    documents = db.relationship(
+        "Document",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
