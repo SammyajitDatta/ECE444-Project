@@ -1,5 +1,8 @@
 # ApplyPilot Requirements Documentation 
 
+## Deployment
+The deployment can be found [here](https://apply-pilot-frontend.vercel.app/).
+
 ## Goal
 The objective of ApplyPilot is to help job seekers efficiently create, organize, and prepare applications for specific roles. This will be achieved by allowing users to maintain a master professional profile, provide a resume template baseline, and submit a job description for each application. ApplyPilot will use the user's profile information, resume template, and job description to generate a revisable tailored resume with feedback in the user's chosen format. It will also track application statuses, draft recruiter outreach messages, and provide company- and role-specific interview question pools when an application reaches the interview stage. The primary benefits of ApplyPilot are reducing repetitive application work, helping users present their most relevant verified experience, and giving them organized support throughout the job-application process. Rather than requiring users to switch between separate tools for resume tailoring, application tracking, outreach, and interview preparation, ApplyPilot brings these workflows into one application to create a more intuitive and easier user experience.
 
