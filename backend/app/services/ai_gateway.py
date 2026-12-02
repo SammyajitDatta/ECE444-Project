@@ -8,6 +8,7 @@ from pathlib import Path
 from flask import abort, current_app
 from pydantic import ValidationError
 from pypdf import PdfReader
+from pypdf.errors import PyPdfError
 
 
 def posting_json_ld(data):
@@ -109,7 +110,50 @@ class PostingHTML(HTMLParser):
             self.parts.append(posting_json_ld(data) if self.json_ld else data)
 
 
-def read_document(upload):
+def embedded_pdf_links(reader):
+    """Read hyperlink destinations that a PDF may display only as labels or icons."""
+    links = []
+    seen = set()
+    remaining = 32_000  # Bound supplemental text separately from the full PDF.
+    for page_number, page in enumerate(reader.pages, start=1):
+        try:
+            annotations = page.annotations or []
+        except (PyPdfError, KeyError, ValueError, TypeError, AttributeError):
+            continue
+        for reference in annotations:
+            try:
+                annotation = reference.get_object()
+                if annotation["/Subtype"] != "/Link":
+                    continue
+                action = annotation["/A"]
+                if action["/S"] != "/URI":
+                    continue
+                uri = action["/URI"]
+                label = annotation.get("/Contents")
+            except (PyPdfError, KeyError, ValueError, TypeError, AttributeError):
+                # A broken link or an internal page jump does not invalidate a resume.
+                continue
+            if not isinstance(uri, str) or len(uri) > 8192:
+                continue
+            uri = uri.strip()
+            if re.match(r"^(?:[\w-]+\.)+[a-z]{2,}(?:[/?#]|$)", uri, re.IGNORECASE):
+                uri = "https://" + uri
+            if not uri.lower().startswith(("https://", "http://", "tel:", "mailto:")):
+                continue
+            if (page_number, uri) in seen:
+                continue
+            entry = {"page": page_number, "url": uri}
+            if isinstance(label, str) and len(label) <= 250 and label.strip():
+                entry["label"] = label.strip()
+            remaining -= len(json.dumps(entry, ensure_ascii=False)) + 2
+            if remaining < 0:
+                return links
+            seen.add((page_number, uri))
+            links.append(entry)
+    return links
+
+
+def read_document(upload, *, include_pdf_links=False):
     if not upload or not upload.filename:
         abort(400, "Choose a document.")
     suffix = Path(upload.filename).suffix.lower()
@@ -119,17 +163,28 @@ def read_document(upload):
         abort(413, "Choose a file smaller than 10 MiB.")
     if suffix == ".pdf" and data.startswith(b"%PDF-"):
         try:
-            readable = bool(len(PdfReader(BytesIO(data)).pages))
+            reader = PdfReader(BytesIO(data))
+            readable = bool(len(reader.pages))
         except Exception:  # noqa: BLE001 - malformed PDFs can fail in several parser backends
             readable = False
         if not readable:
             abort(422, "Choose a readable, unlocked PDF.")
-        return {
+        document = {
             "type": "input_file",
             "filename": "document.pdf",
             "file_data": "data:application/pdf;base64,"
             + b64encode(data).decode("ascii"),
         }
+        if include_pdf_links and (links := embedded_pdf_links(reader)):
+            return [
+                document,
+                {
+                    "type": "input_text",
+                    "text": "Embedded hyperlink destinations from the supplied PDF:\n"
+                    + json.dumps(links, ensure_ascii=False),
+                },
+            ]
+        return document
     if suffix not in {".html", ".htm", ".txt"}:
         abort(415, "Choose a PDF, HTML, or UTF-8 text file.")
     try:

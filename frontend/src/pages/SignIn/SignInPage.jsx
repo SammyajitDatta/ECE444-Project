@@ -23,7 +23,7 @@ export default function SignInPage({ onAuthenticated }) {
       footer={<>New to ApplyPilot? <Link to="/register">Create an account</Link></>}
     >
       {location.state?.passwordReset && <p role="status">Password updated. Sign in with your new password.</p>}
-      <FormField label="Email or sample username" name="email" type="text" autoComplete="username" required />
+      <FormField label="Email" name="email" type="text" inputMode="email" autoComplete="username" required />
       <FormField
         label="Password"
         name="password"

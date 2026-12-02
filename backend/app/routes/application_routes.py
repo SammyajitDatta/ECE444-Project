@@ -166,7 +166,7 @@ def detail(row):
         topic: company_research.public_entry(entry)
         for topic, entry in (row.research or {}).items() if topic in company_research.TOPICS
     }
-    result["contacts"] = company_research.public_entry((row.research or {}).get("contacts", {}))
+    result["contacts"] = company_research.public_entry((row.research or {}).get("contacts", {}), "contacts")
     return result
 
 

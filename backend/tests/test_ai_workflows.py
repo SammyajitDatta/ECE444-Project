@@ -1,10 +1,12 @@
+import json
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from app.models import Job, Project
-from app.schemas.ai import JobPosting, ResumeSelection
+from app.models import Job, Project, User
+from app.schemas.ai import JobPosting, ProfileBasics, ProfileChanges, ResumeSelection
+from app.schemas.profile import ProjectFields
 from app.services import ai_workflows as workflows
 from werkzeug.exceptions import Conflict, UnprocessableEntity
 
@@ -49,39 +51,70 @@ def test_profile_merge_enriches_courses_and_never_overwrites_existing_facts():
 
 
 @pytest.fixture
-def import_target(session, monkeypatch):
-    user = SimpleNamespace(id=7, headline="Keep", headshot_key="old-photo",
-                           **{key: ["old"] for key in workflows.SECTIONS})
+def import_target(session):
+    user = User(id=7, email="login@example.org", headline="Existing headline", country="Canada",
+                headshot_key="old-photo", projects=[Project(id=9, name="Old project")])
     session.scalar.return_value = user
-    monkeypatch.setattr(workflows, "snapshot", lambda user: {"headline": user.headline, "headshot_key": user.headshot_key})
     return user
 
 
-def test_master_replacement_rebuilds_sections_preserving_header(import_target, session, monkeypatch):
-    row = SimpleNamespace(section="projects", existing_id=None,
-                          values=Mock(model_dump=Mock(return_value={"name": "Capstone"})))
-    basics = SimpleNamespace(section="basics")
-    generate = Mock(return_value=SimpleNamespace(changes=[basics, row]))
-    monkeypatch.setattr(workflows, "generate", generate)
+def import_response(**basics):
+    return {"basics": dict.fromkeys(ProfileBasics.model_fields) | basics, "changes": []}
+
+
+@pytest.mark.parametrize("replace", [True, False], ids=["replace", "merge"])
+def test_import_saves_stated_header_fields_and_sections(app, import_target, session, replace):
+    header = {
+        "first_name": "Sam", "last_name": "Ng", "headline": "Embedded Systems Engineer",
+        "summary": "I build embedded tools for small teams.", "city": "Toronto", "region": "ON",
+        "phone": "416-555-0100", "linkedin_url": "https://www.linkedin.com/in/sam-ng",
+        "github_url": "https://github.com/sam-ng", "portfolio_url": "https://sam.example/work",
+        "website_url": "https://sam.example",
+    }
+    output = import_response(**header)
+    output["changes"].append({"section": "projects", "existing_id": None, "values":
+                              dict.fromkeys(ProjectFields.model_fields) | {"name": "Capstone"}})
+    generate = Mock(return_value=json.dumps(output))
+    app.extensions["ai_repository"] = SimpleNamespace(generate=generate)
     session.query.return_value.filter_by.return_value.all.return_value = []
-    result = workflows.import_profile(import_target, {}, replace=True)
-    assert generate.call_args.args[1] == {}
-    assert all(getattr(import_target, key) == [] for key in workflows.SECTIONS)
+    document = {"type": "input_text", "text": "\n".join([*header.values(), "Projects", "Capstone"])}
+    with app.app_context():
+        result = workflows.import_profile(import_target, document, replace=replace)
+    expected = header if replace else header | {"headline": "Existing headline"}
+    assert {key: result["profile"][key] for key in header} == expected
+    assert result["profile"]["email"] == "login@example.org"
+    assert result["profile"]["headshot_key"] == "old-photo"
+    assert result["profile"]["country"] == "Canada"
+    assert bool(import_target.projects) == (not replace)
+    assert [change["section"] for change in result["changes"]] == ["basics", "projects"]
     project = session.add.call_args.args[0]
     assert isinstance(project, Project) and project.name == "Capstone" and project.user_id == 7
-    assert result["profile"] == {"headline": "Keep", "headshot_key": "old-photo"}
     session.commit.assert_called_once()
 
 
-@pytest.mark.parametrize("state", ["changed", "empty", "foreign_reference"])
+def test_header_only_master_can_fill_an_empty_profile(import_target, session, monkeypatch):
+    import_target.projects.clear()
+    plan = ProfileChanges.model_validate(import_response(city="Montréal", region="QC"))
+    monkeypatch.setattr(workflows, "generate", Mock(return_value=plan))
+    result = workflows.import_profile(import_target, {}, replace=True)
+    assert result["profile"]["city"] == "Montréal"
+    assert result["profile"]["region"] == "QC"
+    assert result["profile"]["headline"] == "Existing headline"
+    session.commit.assert_called_once()
+
+
+@pytest.mark.parametrize("state", ["changed", "empty", "header_only", "foreign_reference"])
 def test_unsafe_replace_stops_before_clearing_sections(import_target, session, monkeypatch, state):
-    plan = [] if state != "foreign_reference" else [SimpleNamespace(section="skills", existing_id=98)]
-    monkeypatch.setattr(workflows, "generate", Mock(return_value=SimpleNamespace(changes=plan)))
+    plan = ProfileChanges.model_validate(import_response(headline="New" if state == "header_only" else None))
+    if state == "foreign_reference":
+        plan.changes.append(SimpleNamespace(section="skills", existing_id=98))
+    monkeypatch.setattr(workflows, "generate", Mock(return_value=plan))
     if state == "changed":
         monkeypatch.setattr(workflows, "snapshot", Mock(side_effect=[{"headline": "before"}, {"headline": "after"}]))
     with pytest.raises(Conflict if state == "changed" else UnprocessableEntity):
         workflows.import_profile(import_target, {}, replace=True)
-    assert all(getattr(import_target, key) == ["old"] for key in workflows.SECTIONS)
+    assert import_target.headline == "Existing headline"
+    assert [item.name for item in import_target.projects] == ["Old project"]
     session.commit.assert_not_called()
 
 
@@ -103,6 +136,7 @@ def test_tailored_resume_uses_only_selected_evidence(evidence, session, monkeypa
     generate = Mock(return_value=selection)
     monkeypatch.setattr(workflows, "generate", generate)
     draft, ranks = workflows.build_resume(object(), 3, style="portrait")
+    assert draft.title == "Engineer - LabCo"
     assert [s.kind for s in draft.sections] == ["summary", "projects"]
     item = draft.sections[1].entries[0]
     assert (item.title, item.body, item.location) == ("Lab", "", "")

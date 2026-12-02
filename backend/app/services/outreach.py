@@ -43,7 +43,7 @@ def current_draft(application, kind, revision):
 def recipient_name(application, kind, options):
     if options.recipient:
         return options.recipient
-    entry = public_entry((application.research or {}).get("contacts", {}))
+    entry = public_entry((application.research or {}).get("contacts", {}), "contacts")
     if entry["outdated"] or not entry["result"]:
         abort(409, "Find contacts for the current company and position first.")
     groups = ["hiring"] if kind == "job_outreach" else ["hiring", "general"]

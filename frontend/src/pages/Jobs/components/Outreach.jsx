@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react'
 
-const groups = { hiring: 'Hiring team / HR', general: 'General contacts' }
+const groups = { hiring: 'HR and recruiting', general: 'Other employees' }
+const messageTypes = {
+  job_outreach: { label: 'Job outreach', audience: 'HR and recruiting contacts only' },
+  coffee_chat: { label: 'Coffee chat', audience: 'Open to everyone at the company' },
+}
 
 function searchMessage(result, group) {
   const status = result.status?.[group]
@@ -77,6 +81,9 @@ function ContactFinder({ api, path, row, entry, setEntry }) {
     </div>
     {Object.keys(groups).map(key => <div key={key} role="tabpanel" id={'contact-panel-' + key}
       aria-labelledby={'contact-tab-' + key} hidden={key !== group}>
+      <p className="contact-guidance">{key === 'hiring'
+        ? <><strong>Job outreach or coffee chat.</strong> Ask HR and recruiting contacts about your application or the team.</>
+        : <><strong>Coffee chats only.</strong> Ask employees outside HR and recruiting about their work or team.</>}</p>
       {result && <p role="status">{searchMessage(result, key)}</p>}
       {result?.[key].length ? <ul className="outreach-contacts">{result[key].map(person =>
         <li key={person.id}><strong>{person.name}</strong> · {person.title}
@@ -89,9 +96,7 @@ function ContactFinder({ api, path, row, entry, setEntry }) {
             {person.email_source_url && person.email_source_url !== person.source_url &&
               <a href={person.email_source_url} target="_blank" rel="noreferrer">Email source</a>}
           </div>
-        </li>)}</ul> : !result && <p>{key === 'hiring'
-          ? 'Recruiters and people involved in reviewing applications for this role or team.'
-          : 'Employees you could ask about their team or work over coffee.'}</p>}
+        </li>)}</ul> : null}
     </div>)}
   </section>
 }
@@ -133,7 +138,7 @@ function DraftCard({ api, path, draft, contacts, kind, active, template, setDraf
   }
 
   return <section hidden={!active} className="research-box outreach-card">
-    <h2>{kind === 'job_outreach' ? 'Job outreach' : 'Coffee chat'}</h2>
+    <h2>{messageTypes[kind].label}</h2>
     <form onSubmit={submit}>
       {edit ? <>
         <p>To {draft.recipient}</p>
@@ -150,7 +155,7 @@ function DraftCard({ api, path, draft, contacts, kind, active, template, setDraf
           <option value="custom">Enter a name</option>
           {contacts.map(person => <option key={person.id} value={person.id}>{person.name} · {person.title}</option>)}
         </select></label>}
-        {manual && <label>{kind === 'job_outreach' ? 'Hiring contact name' : 'Recipient name'}
+        {manual && <label>{kind === 'job_outreach' ? 'HR or recruiting contact name' : 'Recipient name'}
           <input required maxLength={120} value={customName} disabled={busy} autoComplete="off"
             onChange={event => { setChoice('custom'); setCustomName(event.target.value) }}/>
         </label>}
@@ -180,10 +185,16 @@ export default function Outreach({ api, row }) {
   const path = '/applications/' + row.id
   return <div className="research-topics">
     <ContactFinder api={api} path={path} row={row} entry={entry} setEntry={setEntry}/>
-    <label className="draft-selector">Message type<select value={kind} disabled={busy} onChange={event => setKind(event.target.value)}>
-      <option value="job_outreach">Job outreach</option><option value="coffee_chat">Coffee chat</option>
-    </select></label>
-    {['job_outreach', 'coffee_chat'].map(type => <DraftCard key={type} api={api} path={path} draft={drafts[type]} kind={type}
+    <fieldset className="draft-selector" disabled={busy}>
+      <legend>Message type</legend>
+      <div className="draft-options">{Object.entries(messageTypes).map(([value, {label, audience}]) =>
+        <label key={value}>
+          <input type="radio" name="outreach-message-type" value={value}
+            checked={kind === value} onChange={() => setKind(value)}/>
+          <span><strong>{label}</strong><small>{audience}</small></span>
+        </label>)}</div>
+    </fieldset>
+    {Object.keys(messageTypes).map(type => <DraftCard key={type} api={api} path={path} draft={drafts[type]} kind={type}
       active={kind === type} template={!drafts[type] && Object.keys(drafts).length > 0}
       contacts={type === 'job_outreach' ? hiring : [...hiring, ...(result?.general ?? [])]}
       busy={busy} setBusy={setBusy} reloadDrafts={setDrafts}

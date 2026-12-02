@@ -55,7 +55,10 @@ test('profile replacement needs confirmation and a cancelled import can still be
     await ui.fire(form, 'submit')
     assert.equal(imported.mock.callCount(), 0)
     assert.equal(busy.mock.callCount(), 0)
-    assert.match(confirm.mock.calls[0].arguments[0], /headshot and Basic information will be kept/i)
+    const warning = confirm.mock.calls[0].arguments[0]
+    assert.match(warning, /basic information.+updated wherever the resume provides a value/i)
+    assert.match(warning, /sign-in email and headshot will be kept/i)
+    assert.match(warning, /entries missing from the resume will be removed/i)
     confirm.mock.mockImplementation(() => true)
     await ui.fire(form, 'submit')
     const [payload] = imported.mock.calls[0].arguments
@@ -67,22 +70,34 @@ test('profile replacement needs confirmation and a cancelled import can still be
   } finally { await ui.unmount() }
 })
 
-test('outreach offers both message types and uses the second template with a custom recipient', async t => {
+test('outreach explains contact eligibility and supports a custom coffee chat recipient', async t => {
   const api = t.mock.fn(async () => ({ recipient: 'Sam', subject: 'Coffee?', body: 'Hello Sam', revision: 1 }))
   const row = { id: 9, company: 'Example', position: 'Engineer',
     outreach: { job_outreach: { recipient: 'Ari', subject: 'Application', body: 'Hello Ari', revision: 1 } },
-    contacts: { result: { hiring: [], general: [], status: { hiring: 'timed_out', general: 'timed_out' } } } }
+    contacts: { result: {
+      hiring: [{ id: 'hr', name: 'Ari', title: 'Recruiter' }],
+      general: [{ id: 'eng', name: 'Lee', title: 'Engineer' }],
+      status: { hiring: 'timed_out', general: 'found' },
+    } } }
   const ui = await mount(t, Outreach, { api, row })
   try {
-    const selector = ui.find('select')
-    assert.deepEqual(Array.from(selector.options, option => option.value), ['job_outreach', 'coffee_chat'])
-    selector.value = 'coffee_chat'
-    await ui.fire(selector, 'change')
+    const jobOutreach = ui.find('[value=job_outreach]')
+    const coffeeChat = ui.find('[value=coffee_chat]')
+    assert.ok(jobOutreach.checked)
+    assert.match(jobOutreach.parentNode.textContent, /HR and recruiting contacts only/)
+    assert.match(coffeeChat.parentNode.textContent, /everyone at the company/)
+    const jobRecipients = ui.find('.outreach-card:not([hidden]) select')
+    assert.deepEqual(Array.from(jobRecipients.options, option => option.value), ['custom', 'hr'])
     assert.match(ui.find('[role=tabpanel]').textContent, /30 seconds/)
     assert.equal(Array.from(ui.find('[role=tablist]').parentNode.querySelectorAll('button'))
       .some(button => button.textContent === 'Search the web'), false)
+    await ui.fire(ui.find('#contact-tab-general'), 'click')
+    assert.match(ui.find('[role=tabpanel]:not([hidden])').textContent, /Coffee chats only/)
+    Object.getOwnPropertyDescriptor(ui.window.HTMLInputElement.prototype, 'checked').set.call(coffeeChat, true)
+    await ui.fire(coffeeChat, 'click')
     const card = ui.find('.outreach-card:not([hidden])')
     assert.equal(card.querySelector('h2').textContent, 'Coffee chat')
+    assert.deepEqual(Array.from(card.querySelector('select').options, option => option.value), ['custom', 'hr', 'eng'])
     const name = card.querySelector('input')
     // Use the native setter to simulate typing past React's value tracker.
     Object.getOwnPropertyDescriptor(ui.window.HTMLInputElement.prototype, 'value').set.call(name, ' Sam ')

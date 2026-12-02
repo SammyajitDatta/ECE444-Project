@@ -2,7 +2,11 @@ from time import time
 from uuid import uuid4
 
 from app.extensions import db
-from app.services.outreach_contacts import SEARCH_SECONDS, search_contacts
+from app.services.outreach_contacts import (
+    SEARCH_SECONDS,
+    contact_groups,
+    search_contacts,
+)
 from flask import abort, current_app
 
 TOPICS = {
@@ -34,9 +38,10 @@ def invalidate(row):
     }
 
 
-def public_entry(entry):
+def public_entry(entry, topic=None):
+    result = entry.get("result")
     return {
-        "result": entry.get("result"),
+        "result": contact_groups(result) if topic == "contacts" and result else result,
         "outdated": bool(entry.get("result")) and (
             entry.get("outdated", False) or entry.get("version") != RESEARCH_VERSION
         ),
@@ -61,7 +66,7 @@ def generate_topic(load_locked, topic, company, position):
         abort(409, "The application changed. Reload it before researching.")
     entry = (row.research or {}).get(topic, {})
     if topic == "contacts" and entry.get("result"):
-        return public_entry(entry)
+        return public_entry(entry, topic)
     if topic != "contacts" and entry.get("result") and not public_entry(entry)["outdated"]:
         abort(409, "Research is already saved for this company and position.")
     if public_entry(entry)["pending"]:
@@ -97,4 +102,4 @@ def generate_topic(load_locked, topic, company, position):
         abort(409, "The application changed during research. Reload the research tab.")
     entry = {"result": {**result, "company": company, "position": position}, "version": RESEARCH_VERSION}
     store_entry(row, topic, entry)
-    return public_entry(entry)
+    return public_entry(entry, topic)

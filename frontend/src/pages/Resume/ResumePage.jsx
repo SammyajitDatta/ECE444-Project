@@ -128,7 +128,12 @@ function Editor({initial,id,initialRevision,api,profile,profilePhoto,photoError,
   }
   const active=draft.sections.filter(s=>s.enabled)
   return <main className="resume-editor">
-    <div className="resume-workspace"><header className="resume-toolbar"><div className="resume-bar"><div><small>Resume builder</small><input aria-label="Resume name" maxLength={180} value={draft.title} disabled={busy} onChange={e=>patch({title:e.target.value})}/></div>
+    <div className="resume-workspace"><header className="resume-toolbar"><div className="resume-bar">
+      <label className="resume-name-field"><small>Resume builder</small>
+        <textarea aria-label="Resume name" rows={1} maxLength={180} value={draft.title} disabled={busy}
+          onChange={e=>patch({title:e.target.value.replace(/[\r\n]+/g,' ')})}
+          onKeyDown={e=>{if(e.key==='Enter' && !e.nativeEvent.isComposing)e.preventDefault()}}/>
+      </label>
       <div className="resume-inline"><small role="status">{busy?'Working…':message || (dirty?'Unsaved changes':saved?'Saved':'New draft')}</small>
         <button disabled={busy} title="Replace resume content with selected profile details" onClick={generate}>
           {draft.sections.length ? 'Regenerate · replace content' : applicationId ? 'Generate for this job' : 'Generate from profile'}</button>
@@ -137,8 +142,12 @@ function Editor({initial,id,initialRevision,api,profile,profilePhoto,photoError,
           <label><span aria-hidden="true">▾</span><select aria-label="Choose resume action" value={action} disabled={busy} onChange={e=>setAction(e.target.value)}>
             {Object.entries(actions).map(([key,name])=><option key={key} value={key}>{name}</option>)}
           </select></label></div></div></div>
-      {application && <div className="resume-job"><Link to={'/applications/'+applicationId} onClick={e=>{if(dirty && !window.confirm('Leave without saving your changes?'))e.preventDefault()}}>{application.position} · {application.company}</Link>
-        {/^https?:\/\//i.test(application.source_url || '') && <a href={application.source_url} target="_blank" rel="noreferrer">View job posting ↗</a>}</div>}
+      {application && <nav className="resume-job" aria-label="Application links">
+        <Link to={'/applications/'+applicationId} onClick={e=>{if(dirty && !window.confirm('Leave without saving your changes?'))e.preventDefault()}}>
+          <span aria-hidden="true">←</span> Return to Application</Link>
+        {/^https?:\/\//i.test(application.source_url || '') && <a href={application.source_url} target="_blank" rel="noreferrer">
+          Go to Job Posting <span aria-hidden="true">↗</span></a>}
+      </nav>}
       <nav className="resume-jumps" aria-label="Jump to section">{[['layout','Template'],['contact','Header & contact'],...active.map(s=>[s.id,s.label || 'Untitled section'])].map(([key,label])=><button key={key} onClick={()=>jump('resume-'+key)}>{label}</button>)}</nav>
       {err && <p role="alert" className="auth-error">{err}</p>}
     </header>

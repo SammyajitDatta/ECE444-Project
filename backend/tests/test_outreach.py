@@ -7,7 +7,7 @@ from app.models.job_application import OutreachDraft
 from app.schemas.ai import OutreachRequest, RecipientChange
 from app.services import outreach
 from app.services import outreach_contacts as contacts
-from app.services.company_research import RESEARCH_VERSION
+from app.services.company_research import RESEARCH_VERSION, generate_topic
 from pydantic import ValidationError
 from werkzeug.exceptions import BadRequest, Conflict, GatewayTimeout
 
@@ -43,6 +43,7 @@ def test_lookup_preserves_other_group_and_deduplicates(monkeypatch, timeout):
         return [{"name": "Jo Lee"}], "found"
     monkeypatch.setattr(contacts, "search_group", search)
     result = contacts.search_contacts(None, {})
+    assert result["hiring_scope"] == contacts.HIRING_SCOPE
     assert result["hiring"] == [{"name": "Jo Lee"}] and result["general"] == []
     assert result["status"] == {"hiring": "found", "general": "timed_out" if timeout else "not_found"}
 
@@ -62,6 +63,33 @@ def test_contact_eligibility_depends_on_message_type(application):
     assert outreach.recipient_name(application, "job_outreach", OutreachRequest(recipient="Mo")) == "Mo"
     with pytest.raises(Conflict):
         outreach.recipient_name(application, "coffee_chat", peer)
+
+
+def test_cached_reviewers_move_to_coffee_chats_and_keep_their_contact_ids(application):
+    lead = {"id": "lead", "name": "Morgan", "title": "Engineering Manager",
+            "relevance": "Works with HR to interview candidates."}
+    recruiter = {"id": "hr", "name": "Lee", "title": "Senior HR Business Partner"}
+    peer = {"id": "peer", "name": "Jo", "title": "Engineer"}
+    stored = {"hiring": [lead, recruiter], "general": [peer]}
+    application.research["contacts"]["result"] = stored
+    result = generate_topic(lambda: application, "contacts", "Lab", "Engineer")["result"]
+    assert result["hiring"] == [recruiter] and result["general"] == [peer, lead]
+    assert stored["hiring"] == [lead, recruiter]
+    recipient = OutreachRequest(contact_id="lead")
+    assert outreach.recipient_name(application, "coffee_chat", recipient) == "Morgan"
+    with pytest.raises(BadRequest):
+        outreach.recipient_name(application, "job_outreach", recipient)
+    assert outreach.recipient_name(application, "job_outreach", OutreachRequest(contact_id="hr")) == "Lee"
+
+
+def test_scoped_lookup_keeps_its_verified_recruiting_contacts(application):
+    contact = {"id": "campus", "name": "Stevie", "title": "Campus Programs Lead"}
+    application.research["contacts"]["result"] = {
+        "hiring": [contact], "general": [], "hiring_scope": contacts.HIRING_SCOPE,
+    }
+    result = generate_topic(lambda: application, "contacts", "Lab", "Engineer")["result"]
+    assert result["hiring"] == [contact] and result["general"] == []
+    assert outreach.recipient_name(application, "job_outreach", OutreachRequest(contact_id="campus")) == "Stevie"
 
 
 @pytest.mark.parametrize("kind", ["job_outreach", "coffee_chat"])

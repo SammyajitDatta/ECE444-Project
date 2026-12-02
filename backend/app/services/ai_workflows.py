@@ -8,7 +8,7 @@ from app.models.resume import ApplicationResume, Resume
 from app.routes.application_routes import ApplicationFields, owned
 from app.routes.profile_routes import SECTIONS, apply_fields
 from app.schemas.ai import JobPosting, ProfileChanges, ResumeSelection
-from app.schemas.profile import ProfileResponse, UserFields
+from app.schemas.profile import ProfileResponse
 from app.schemas.resume import ResumeDraft
 from app.services.ai_gateway import generate
 from app.services.public_posting import hiring_target_range
@@ -168,6 +168,29 @@ def snapshot(user):
     return ProfileResponse.model_validate(user).model_dump(mode="json")
 
 
+PROFILE_BASIC_INSTRUCTIONS = """
+Read the candidate's header, contact block (including sidebars and icons), introductory text,
+and all subsequent pages. Return every stated personal profile field in basics, regardless of
+whether it already appears in the current profile. Use null for each field the resume does not supply.
+Read first_name, last_name and phone from the candidate's own contact details.
+headline is the candidate's stated professional title or tagline, often the unlabeled line under
+their name. summary is the actual introductory paragraph or bullets, including under Profile,
+About Me, Objective or Professional Summary. Preserve the candidate's wording and join wrapped lines.
+Do not construct a summary or headline from employment history.
+Split the candidate's contact location into city, region (state/province) and country.
+For example, "Toronto, ON" gives city "Toronto", region "ON", and country null. Accept a
+location next to the phone/email or in a sidebar even without a Location label. Do not use
+an employer's or school's location, or infer a missing component.
+Use visible URLs and the destinations behind clickable labels/icons such as LinkedIn, GitHub,
+Portfolio and Website. Match link destinations to their surrounding resume content. Put the
+candidate's own profiles in linkedin_url and github_url, their portfolio in portfolio_url,
+and their other personal site in website_url. Preserve the full path and add https:// to a
+clearly printed web address if the scheme is omitted. Never guess a URL from a name or icon.
+Keep project repositories and project sites on their respective project entries. Use the links
+section for other personal links, without duplicating URLs already assigned to basics.
+"""
+
+
 def import_profile(user, document, *, replace=False):
     owner = user.id
     before = snapshot(user)
@@ -175,28 +198,37 @@ def import_profile(user, document, *, replace=False):
     if replace:
         instructions = (
             "Extract the complete contents of every supported profile section from this master resume. "
-            "Skip basic information and the header. Include all distinct entries, achievement lines, "
+            "Include all distinct entries, achievement lines, "
             "courses, additional links and custom sections. Supply identifying fields for each entry. "
             "Set existing_id to null and leave award link IDs empty. Use null for unknown details. "
             "Do not infer precise dates or ratings."
         )
         context = {}
     else:
-        instructions = "Compare the resume against every current profile section. Return only missing facts. Match existing entries by identity, including equivalent wording. Set existing_id to their supplied id, or null for basics and genuinely new entries. Supply identifying fields for new entries. Other unknown or unchanged fields are null. Add distinct achievement lines and courses. Use only existing owned IDs for award links. Do not infer precise dates or ratings. Return an empty list when nothing is missing."
+        instructions = (
+            "For section changes, compare the resume with each current section and return only missing facts. "
+            "Match existing entries by identity, including equivalent wording. Set existing_id to the "
+            "supplied id for a match, or null for a new entry. Supply identifying fields for new entries. "
+            "Other unknown or unchanged section fields are null. Add distinct achievement lines and courses. "
+            "Use only existing owned IDs for award links. Do not infer precise dates or ratings. "
+            "Return an empty changes list when no section entries need updating."
+        )
         context = {"profile": {key: value for key, value in before.items() if key != "headshot_key"}}
-    plan = generate(instructions, context, ProfileChanges, document)
+    plan = generate(PROFILE_BASIC_INSTRUCTIONS + instructions, context, ProfileChanges, document)
     user = db.session.scalar(db.select(User).where(User.id == owner).with_for_update())
     if user is None or before != snapshot(user):
         abort(
             409,
             "Your profile changed during import. Import again against the updated profile.",
         )
-    changes = plan.changes
+    basics = {key: value for key, value in plan.basics.model_dump(exclude_none=True).items() if value}
     if replace:
-        changes = [change for change in changes if change.section != "basics"]
-        if not changes:
-            abort(422, "No profile entries were found in this resume. Your profile was kept.")
-        for change in changes:
+        if not plan.changes:
+            if not basics:
+                abort(422, "No profile entries were found in this resume. Your profile was kept.")
+            if any(before[section] for section in SECTIONS):
+                abort(422, "Only basic information was found. Turn off 'Replace all profile sections' and import again to fill missing details.")
+        for change in plan.changes:
             if change.existing_id is not None or (
                 change.section == "awards" and (change.values.education_ids or change.values.competition_ids)
             ):
@@ -205,40 +237,37 @@ def import_profile(user, document, *, replace=False):
             getattr(user, section).clear()
         db.session.flush()
     applied = []
-    for change in changes:
+    basic_updates = {
+        key: value for key, value in basics.items()
+        if before[key] != value and (replace or not before[key])
+    }
+    if basic_updates:
+        apply_fields(user, basic_updates)
+        applied.append({"section": "basics", "id": user.id, "operation": "update", "values": basic_updates})
+    for change in plan.changes:
         section = change.section
         incoming = change.values.model_dump(mode="json", exclude_none=True)
-        if section == "basics":
-            item, contract = user, UserFields
-            if change.existing_id is not None:
-                abort(422, "Invalid profile reference.")
-            current = {k: getattr(user, k) for k in contract.model_fields}
-        else:
-            model, contract, response = SECTIONS[section]
-            rows = model.query.filter_by(user_id=user.id).all()
-            if change.existing_id is not None:
-                item = next((row for row in rows if row.id == change.existing_id), None)
-                if item is None:
-                    abort(422, "The import refers to an unavailable profile entry.")
-            else:
-                keys = IDENTITY[section]
-                if not norm(incoming.get(keys[0])):
-                    abort(422, "A new profile entry lacks identifying information.")
-                item = next(
-                    (
-                        row
-                        for row in rows
-                        if all(
-                            norm(getattr(row, k)) == norm(incoming.get(k)) for k in keys
-                        )
-                    ),
-                    None,
-                )
-            current = (
-                response.model_validate(item).model_dump(mode="json") if item else {}
-            )
+        model, contract, response = SECTIONS[section]
+        rows = model.query.filter_by(user_id=user.id).all()
+        if change.existing_id is not None:
+            item = next((row for row in rows if row.id == change.existing_id), None)
             if item is None:
-                item = model(user_id=user.id)
+                abort(422, "The import refers to an unavailable profile entry.")
+        else:
+            keys = IDENTITY[section]
+            if not norm(incoming.get(keys[0])):
+                abort(422, "A new profile entry lacks identifying information.")
+            item = next(
+                (
+                    row
+                    for row in rows
+                    if all(norm(getattr(row, k)) == norm(incoming.get(k)) for k in keys)
+                ),
+                None,
+            )
+        current = response.model_validate(item).model_dump(mode="json") if item else {}
+        if item is None:
+            item = model(user_id=user.id)
         patch = merge_fields(current, incoming)
         if not patch:
             continue
@@ -337,6 +366,7 @@ def build_resume(user, app_id=None, style="academic", budget=None):
     title = "My resume"
     if app_id is not None:
         job = owned(app_id).job
+        title = f"{job.title} - {job.company_name_raw}"[:180]
         posting = {}
         for column in job.__table__.columns:
             if column.name not in {"id", "user_id", "company_id"}:
@@ -347,7 +377,6 @@ def build_resume(user, app_id=None, style="academic", budget=None):
         context["job"] = posting
     if not evidence:
         abort(422, "Add profile experience, education, projects or skills before generating.")
-        title = f"{job.title} - {job.company_name_raw}"[:180]
     db.session.remove()
     selection = generate(
         """Select evidence for a single-page resume. The frontend will compare layouts using your rankings.

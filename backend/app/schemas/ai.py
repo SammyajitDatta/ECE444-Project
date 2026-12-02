@@ -36,7 +36,7 @@ class JobPosting(Output):
     benefits: str | None
 
 
-def change_type(section, contract):
+def import_values(section, contract):
     fields = {}
     for key, field in contract.model_fields.items():
         if key in {"email", "position"}:
@@ -45,26 +45,27 @@ def change_type(section, contract):
         if section == "custom_sections" and key == "content":
             annotation = str
         fields[key] = (annotation | None, ...)
-    values = create_model(contract.__name__ + "Import", __base__=Output, **fields)
+    return create_model(contract.__name__ + "Import", __base__=Output, **fields)
+
+
+def change_type(section, contract):
     return create_model(
         section.title() + "Change",
         __base__=Output,
         section=(Literal[section], ...),
         existing_id=(int | None, ...),
-        values=(values, ...),
+        values=(import_values(section, contract), ...),
     )
 
 
-variants = [change_type("basics", UserFields)]
-variants.extend(
-    change_type(section, fields) for section, (_, fields, _) in SECTIONS.items()
+ProfileBasics = import_values("basics", UserFields)
+ProfileChange = reduce(
+    or_, (change_type(section, fields) for section, (_, fields, _) in SECTIONS.items())
 )
 
 
-ProfileChange = reduce(or_, variants)
-
-
 class ProfileChanges(Output):
+    basics: ProfileBasics
     changes: list[ProfileChange]
 
 

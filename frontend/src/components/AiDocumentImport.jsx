@@ -15,7 +15,7 @@ export default function AiDocumentImport({ label, action, importFile, disabled =
     const data = new FormData()
     if (source === 'file') data.set('file', file)
     if (allowProfileReplacement && replace) {
-      const warning = 'Replace all profile sections with this resume?\n\nYour headshot and Basic information will be kept. All other sections, including skills, experience, education, and projects, will be rebuilt from the file. Entries missing from the resume will be removed. This cannot be undone.'
+      const warning = 'Replace profile sections from this resume?\n\nSkills, experience, education, projects, and other section entries will be rebuilt from the file. Entries missing from the resume will be removed.\n\nBasic information such as your headline, summary, location, and links will be updated wherever the resume provides a value. Your sign-in email and headshot will be kept. This cannot be undone.'
       if (!window.confirm(warning)) return
       data.set('mode', 'replace')
     }

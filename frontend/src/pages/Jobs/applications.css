@@ -118,8 +118,16 @@
 .markdown :is(ul,ol) { padding-inline-start:1.5rem; }
 .markdown li + li { margin-top:.3rem; }
 .markdown a, .board > a { color:var(--color-text); text-decoration:underline; text-underline-offset:.15em; }
-.draft-selector,.outreach-card label { display:grid; gap:.35rem; width:min(100%,24rem); font-size:.9rem; font-weight:600; }
-.draft-selector select,.outreach-card :is(input,select,textarea) {
+.draft-selector { margin:0; padding:0; border:0; min-width:0; }
+.draft-selector legend { padding:0; margin-bottom:.5rem; font-weight:600; }
+.draft-options { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap:.5rem; }
+.draft-options label { display:flex; align-items:flex-start; gap:.6rem; padding:.75rem; border:1px solid var(--color-border); border-radius:.5rem; cursor:pointer; }
+.draft-options label:has(:checked) { border-color:var(--color-primary); background:var(--color-surface-muted); }
+.draft-options input { flex:none; width:auto; margin:.25em 0 0; accent-color:var(--color-primary); }
+.draft-options small { display:block; margin-top:.15rem; color:var(--color-text-muted); }
+.contact-guidance { margin:.7rem 0 0; }
+.outreach-card label { display:grid; gap:.35rem; width:min(100%,24rem); font-size:.9rem; font-weight:600; }
+.outreach-card :is(input,select,textarea) {
   box-sizing:border-box; width:100%; min-width:0; padding:.65rem .75rem; font:inherit; font-weight:400;
   background:var(--color-background); color:var(--color-text); border:1px solid var(--color-border); border-radius:.45rem;
 }

@@ -26,9 +26,20 @@ class ContactSearch(BaseModel):
 
 
 SEARCH_SECONDS = 30
+HIRING_SCOPE = "hr_and_recruiting"
+_HR_FUNCTION = r"(?:HR|human resources?|recruiting|recruitment|talent acquisition|people (?:operations?|ops|& culture))"
+LEGACY_HR_TITLE = re.compile(
+    r"\b(?:recruiters?|sourcers?|HRBPs?)\b|"
+    rf"\b{_HR_FUNCTION}\s+(?:business\s+)?(?:partners?|managers?|directors?|specialists?|"
+    r"coordinators?|generalists?|leads?|advis[oe]rs?|associates?|officers?|executives?)\b|"
+    rf"\b(?:head|director|manager|VP|president|lead)(?:\s+of\s+|,\s*){_HR_FUNCTION}\b|"
+    rf"^{_HR_FUNCTION}$|\b(?:talent partners?|people partners?|chief people officers?|head of people)\b",
+    re.IGNORECASE,
+)
 GROUP_TASKS = {
-    "hiring": "Look for recruiters, talent partners and people publicly involved in reviewing applications "
-              "for this role, team or function. Seniority or an HR title alone is insufficient.",
+    "hiring": "Find HR or recruiting contacts, including talent acquisition partners, whose public work "
+              "covers hiring for this role, team or function. A manager or technical interviewer who "
+              "reviews applications qualifies only if they also have an explicit HR or recruiting role.",
     "general": "Look for current employees doing work relevant to the role who could discuss their "
                "team in a coffee chat. Prioritize peers and technical leads outside recruiting.",
 }
@@ -70,6 +81,27 @@ def web_url(value):
     except ValueError:
         pass
     return None
+
+
+def contact_groups(result):
+    # Earlier searches also put technical reviewers in the hiring group. Keep their IDs
+    # usable for coffee chats when the saved title does not establish an HR role.
+    if result.get("hiring_scope") == HIRING_SCOPE or not result.get("hiring"):
+        return result
+    hiring, other = [], []
+    for person in result["hiring"]:
+        if LEGACY_HR_TITLE.search(person.get("title") or ""):
+            hiring.append(person)
+        else:
+            other.append(person)
+    if not other:
+        return result
+    status = dict(result.get("status", {}))
+    if not hiring and status.get("hiring") == "found":
+        status["hiring"] = "not_found"
+    if status.get("general") == "not_found":
+        status["general"] = "found"
+    return {**result, "hiring": hiring, "general": [*result.get("general", []), *other], "status": status}
 
 
 def search_group(repository, context, group):
@@ -163,4 +195,4 @@ def search_contacts(repository, context):
     results["general"] = [person for person in results["general"] if person["name"].casefold() not in hiring_names]
     if statuses["general"] == "found" and not results["general"]:
         statuses["general"] = "not_found"
-    return {**results, "status": statuses}
+    return {**results, "status": statuses, "hiring_scope": HIRING_SCOPE}

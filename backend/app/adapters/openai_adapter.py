@@ -34,7 +34,7 @@ class OpenAIAdapter:
             {"type": "input_text", "text": json.dumps(context, ensure_ascii=False)}
         ]
         if document:
-            content.append(document)
+            content.extend(document if isinstance(document, list) else [document])
         result = self._respond(
             {
                 "model": self.model,

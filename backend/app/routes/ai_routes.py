@@ -27,9 +27,9 @@ from flask import abort, g, jsonify, request
 from pydantic import ValidationError
 
 
-def uploaded_document():
+def uploaded_document(*, include_pdf_links=False):
     request.max_content_length = 11 * 1024 * 1024
-    return read_document(request.files.get("file"))
+    return read_document(request.files.get("file"), include_pdf_links=include_pdf_links)
 
 
 @tracking.post("/ai/job")
@@ -47,7 +47,7 @@ def parse_job_upload():
 
 @profile_bp.post("/import")
 def import_resume_upload():
-    document = uploaded_document()
+    document = uploaded_document(include_pdf_links=True)
     mode = request.form.get("mode", "merge")
     if mode not in {"merge", "replace"}:
         abort(400, "Choose a valid profile import mode.")
