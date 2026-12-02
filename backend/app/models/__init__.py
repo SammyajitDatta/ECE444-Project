@@ -14,6 +14,7 @@ from app.models.education import Education
 from app.models.education_award import EducationAward
 from app.models.experience import Experience
 from app.models.extracurricular import Extracurricular
+from app.models.interview import Interview
 from app.models.job import Job
 from app.models.job_application import JobApplication
 from app.models.job_document import JobDocument
@@ -44,6 +45,7 @@ __all__ = [
     "EducationAward",
     "Experience",
     "Extracurricular",
+    "Interview",
     "Job",
     "JobApplication",
     "JobDocument",

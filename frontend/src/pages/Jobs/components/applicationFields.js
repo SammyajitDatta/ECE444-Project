@@ -10,7 +10,13 @@ export const postingSections = [
   ['benefits', 'Benefits'],
 ]
 
+export const applicationFields = [
+  ['company','Company','text',220], ['position','Position','text',220], ['status','Status',statuses],
+  ['location','Location','text',220], ['source_url','Job posting URL','url'], ['applied_at','Applied on','datetime-local'],
+  ['follow_up_at','Follow up','datetime-local'], ...postingSections.map(([key,name])=>[key,name,'textarea']), ['notes','Application notes','textarea'],
+]
 export function localTime(value) {
   const date = new Date(value)
   return new Date(date.getTime() - date.getTimezoneOffset()*60000).toISOString().slice(0,16)
 }
+

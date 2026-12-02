@@ -2,7 +2,7 @@ from app.extensions import db
 from app.models import User
 from app.routes.profile_routes import profile_bp
 from app.routes.tracking_routes import tracking
-from app.schemas.ai import GenerateResumeRequest
+from app.schemas.ai import DraftEdit, GenerateResumeRequest, OutreachRequest, RecipientChange
 from app.services.ai_gateway import read_document
 from app.services.ai_workflows import (
     build_resume,
@@ -10,6 +10,8 @@ from app.services.ai_workflows import (
     import_profile,
     parse_job,
 )
+from app.routes.application_routes import owned, payload
+from app.services.outreach import edit_outreach, generate_outreach, refresh_recipient, template_outreach
 from app.services.public_posting import fetch_posting
 from flask import abort, g, jsonify, request
 from pydantic import ValidationError
@@ -57,3 +59,24 @@ def resume_preview():
 @tracking.post("/applications/<int:app_id>/generate-resume")
 def tailored_resume(app_id):
     return jsonify(generate_resume(db.session.get(User, g.owner), app_id)), 201
+
+
+@tracking.post("/applications/<int:app_id>/outreach/<kind>")
+def application_outreach(app_id, kind):
+    application = owned(app_id, lock=True)
+    return jsonify(generate_outreach(application, kind, payload(OutreachRequest))), 201
+
+
+@tracking.patch("/applications/<int:app_id>/outreach/<kind>")
+def edit_application_outreach(app_id, kind):
+    return jsonify(edit_outreach(owned(app_id, lock=True), kind, payload(DraftEdit)))
+
+
+@tracking.post("/applications/<int:app_id>/outreach/<kind>/template")
+def application_outreach_template(app_id, kind):
+    return jsonify(template_outreach(owned(app_id, lock=True), kind, payload(OutreachRequest))), 201
+
+
+@tracking.patch("/applications/<int:app_id>/outreach/<kind>/recipient")
+def change_outreach_recipient(app_id, kind):
+    return jsonify(refresh_recipient(owned(app_id, lock=True), kind, payload(RecipientChange)))

@@ -31,6 +31,21 @@ class Document(TimestampMixin, db.Model):
         cascade="all, delete-orphan",
         foreign_keys="JobDocument.document_id",
     )
+    applications_as_resume = db.relationship(
+        "JobApplication",
+        back_populates="resume_document",
+        foreign_keys="JobApplication.resume_document_id",
+    )
+    applications_as_cover_letter = db.relationship(
+        "JobApplication",
+        back_populates="cover_letter_document",
+        foreign_keys="JobApplication.cover_letter_document_id",
+    )
+    interview_transcripts = db.relationship(
+        "Interview",
+        back_populates="transcript_document",
+        foreign_keys="Interview.transcript_document_id",
+    )
     __table_args__ = (
         UniqueConstraint("id", "user_id", name="uq_document_id_user"),
         CheckConstraint(

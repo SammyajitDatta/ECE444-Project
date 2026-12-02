@@ -1,23 +1,20 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
-import { Navigate, Route, Routes, useLocation, useParams } from 'react-router'
-import { restoreSession } from './api/auth.js'
-import { authenticatedClient } from './api/profile.js'
+import { Routes, Route, Navigate, useLocation } from 'react-router'
+import { ApplicationBoard, ApplicationDetail } from './pages/Jobs/Applications.jsx'
+import InterviewsPage from './pages/Jobs/Interviews.jsx'
+import TrackingPage from './pages/Tracking/TrackingPage.jsx'
+import PasswordRecovery from './components/PasswordRecovery.jsx'
 import Navbar from './components/Navbar.jsx'
+import ProfilePage from './pages/Profile/ProfilePage.jsx'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { restoreSession } from './api/auth.js'
+import HomePage from './pages/Home/HomePage.jsx'
 import RegisterPage from './pages/Register/RegisterPage.jsx'
 import SignInPage from './pages/SignIn/SignInPage.jsx'
-import { ApplicationBoard, ApplicationDetail } from './pages/Jobs/Applications.jsx'
-import './styles/workspace.css'
 import './App.css'
 
-const ProfilePage = lazy(() => import('./pages/Profile/ProfilePage.jsx'))
 const ResumePage = lazy(() => import('./pages/Resume/ResumePage.jsx'))
 
-function ExistingApplication({ api, research = false }) {
-  const { id } = useParams()
-  return <ApplicationDetail key={id + (research ? '/research' : '')} api={api} research={research}/>
-}
-
-export default function App() {
+function App() {
   const [session, setSession] = useState(undefined)
   const [startupError, setStartupError] = useState('')
   const [restoreAttempt, setRestoreAttempt] = useState(0)
@@ -45,22 +42,6 @@ export default function App() {
     setRestoreAttempt((attempt) => attempt + 1)
   }
 
-  const token = session?.access_token
-  const api = useMemo(() => {
-    if (!token) return null
-    const send = authenticatedClient(token)
-    return async (...args) => {
-      try {
-        return await send(...args)
-      } catch (err) {
-        if ([401, 403].includes(err.status) || err.invalidToken) {
-          setSession(current => current?.access_token === token ? null : current)
-        }
-        throw err
-      }
-    }
-  }, [token])
-
   if (session === undefined) {
     return (
       <main className="auth-page">
@@ -72,6 +53,10 @@ export default function App() {
         ) : <p role="status">Loading…</p>}
       </main>
     )
+  }
+
+  if (location.pathname === '/reset-password' || location.pathname === '/forgot-password') {
+    return <PasswordRecovery key={location.pathname} reset={location.pathname === '/reset-password'} onReset={endSession} />
   }
 
   if (!session) return (
@@ -88,19 +73,21 @@ export default function App() {
   }
 
   return <>
-    <Navbar onSignedOut={endSession}/>
+    <Navbar onSignedOut={endSession} />
     <Routes>
-      <Route path="/profile/:section?" element={<Suspense fallback={<p>Opening profile…</p>}>
-        <ProfilePage token={token} onUserChange={updateUser} onExpired={endSession}/>
-      </Suspense>}/>
-      <Route path="/resumes/:resumeId?" element={<Suspense fallback={<p>Opening résumés…</p>}>
-        <ResumePage api={api}/>
-      </Suspense>}/>
-      <Route path="/applications" element={<ApplicationBoard api={api}/>}/>
-      <Route path="/applications/new" element={<ApplicationDetail key="new" api={api} creating/>}/>
-      <Route path="/applications/:id" element={<ExistingApplication api={api}/>}/>
-      <Route path="/applications/:id/research" element={<ExistingApplication api={api} research/>}/>
-      <Route path="*" element={<Navigate replace to={/^\/(?:applications|profile|resumes)(?:[/?#]|$)/.test(location.state?.from || '') ? location.state.from : '/applications'}/>}/>
+      <Route path="/" element={<HomePage key={location.key} token={session.access_token} />} />
+      <Route path="/resumes/:resumeId?" element={<Suspense fallback={<p>Opening resumes…</p>}><ResumePage token={session.access_token} /></Suspense>} />
+      <Route path="/documents" element={<TrackingPage key="documents" token={session.access_token} />} />
+      <Route path="/applications" element={<ApplicationBoard token={session.access_token} />} />
+      <Route path="/interviews" element={<InterviewsPage token={session.access_token} />} />
+      <Route path="/applications/:id/:tab?" element={<ApplicationDetail token={session.access_token} />} />
+      <Route path="/applications/new" element={<TrackingPage key="application" application token={session.access_token} />} />
+      <Route path="/profile/:section?" element={<ProfilePage token={session.access_token} onUserChange={updateUser} onExpired={endSession} />} />
+      <Route path="*" element={<Navigate to={(location.state?.from?.startsWith('/profile') || location.state?.from?.startsWith('/applications') || location.state?.from?.startsWith('/resumes') || location.state?.from?.startsWith('/interviews') || location.state?.from === '/documents') ? location.state.from : '/'} replace />} />
     </Routes>
   </>
 }
+
+export default App
+
+
