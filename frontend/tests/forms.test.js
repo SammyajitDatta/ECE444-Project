@@ -112,6 +112,57 @@ test('outreach explains contact eligibility and supports a custom coffee chat re
   } finally { await ui.unmount() }
 })
 
+test('refresh greeting appears for a new recipient and saves the change once', async t => {
+  const draft = { recipient: 'Ari', subject: 'Coffee?', body: 'Hi Ari,\n\nFree this week?', revision: 'v1' }
+  const api = t.mock.fn(async () => ({ ...draft, recipient: 'Lee', body: 'Hi Lee,\n\nFree this week?', revision: 'v2' }))
+  const row = { id: 9, outreach: { coffee_chat: draft }, contacts: { result: {
+    hiring: [], general: [{ id: 'lee', name: 'Lee', title: 'Engineer' }],
+  } } }
+  const ui = await mount(t, Outreach, { api, row })
+  try {
+    const card = ui.find('.outreach-card:not([hidden])')
+    const form = card.querySelector('form')
+    assert.ok(!form.querySelector('button'))
+    await ui.fire(form, 'submit')
+    assert.equal(api.mock.callCount(), 0)
+
+    const select = form.querySelector('select')
+    select.value = 'lee'
+    await ui.fire(select, 'change')
+    assert.equal(form.querySelector('button').textContent, 'Refresh greeting')
+    assert.equal(form.querySelector('button').disabled, false)
+    await ui.fire(form, 'submit')
+    assert.deepEqual(api.mock.calls.map(call => call.arguments), [
+      ['/applications/9/outreach/coffee_chat/recipient', 'PATCH', { contact_id: 'lee', revision: 'v1' }],
+    ])
+    assert.equal(card.querySelector('.research-answer').textContent, 'Hi Lee,\n\nFree this week?')
+    assert.ok(!form.querySelector('button'))
+  } finally { await ui.unmount() }
+})
+
+test('contact links label a matching source once and keep distinct source pages', async t => {
+  const linkedin = 'https://www.linkedin.com/in/lee/'
+  const website = 'https://example.test/team?id=1'
+  const directory = 'https://example.test/team?id=2'
+  const people = [
+    { linkedin, website, source_url: 'https://linkedin.com/in/lee?trk=public', email_source_url: website },
+    { linkedin, website, source_url: website, email_source_url: website },
+    { linkedin, website, source_url: directory },
+  ].map((person, i) => ({ ...person, id: String(i), name: 'Contact ' + i, title: 'Recruiter' }))
+  const row = { id: 9, contacts: { result: { hiring: people, general: [] } } }
+  const ui = await mount(t, Outreach, { row })
+  try {
+    const rows = ui.find('#contact-panel-hiring').querySelectorAll('.contact-links')
+    const links = Array.from(rows, group => Array.from(group.querySelectorAll('a'),
+      link => [link.textContent, link.getAttribute('href')]))
+    assert.deepEqual(links, [
+      [['LinkedIn (source)', people[0].source_url], ['Professional website (email source)', website]],
+      [['LinkedIn', linkedin], ['Professional website (source)', website]],
+      [['LinkedIn', linkedin], ['Professional website', website], ['Source', directory]],
+    ])
+  } finally { await ui.unmount() }
+})
+
 test('a failed profile import keeps the file for retry and defaults to merging', async t => {
   const imported = t.mock.fn()
   imported.mock.mockImplementationOnce(async () => { throw new Error('Unreadable resume') })

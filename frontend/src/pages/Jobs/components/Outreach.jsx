@@ -18,6 +18,35 @@ function searchMessage(result, group) {
   return message && message + (saved ? ' Showing previously saved contacts.' : ' You can enter a name below.')
 }
 
+function contactUrlKey(href) {
+  try {
+    const url = new URL(href)
+    if (url.hostname === 'www.linkedin.com') url.hostname = 'linkedin.com'
+    for (const key of [...url.searchParams.keys()]) {
+      if (key.startsWith('utm_') || (url.hostname === 'linkedin.com' && key === 'trk')) url.searchParams.delete(key)
+    }
+    return url.origin + url.pathname.replace(/\/$/, '') + url.search + url.hash
+  } catch { return href }
+}
+
+function contactLinks(person) {
+  const links = new Map()
+  const destinations = [
+    ['LinkedIn', person.linkedin], ['Professional website', person.website],
+    ['Source', person.source_url], ['Email source', person.email_source_url],
+  ]
+  for (const [label, href] of destinations) {
+    if (!href) continue
+    const key = contactUrlKey(href)
+    const existing = links.get(key)
+    if (!existing) links.set(key, { label, href })
+    else if (label === 'Source' || (label === 'Email source' && key !== contactUrlKey(person.source_url))) {
+      links.set(key, { label: `${existing.label} (${label.toLowerCase()})`, href })
+    }
+  }
+  return [...links.values()]
+}
+
 function ContactFinder({ api, path, row, entry, setEntry }) {
   const [group, setGroup] = useState('hiring')
   const [busy, setBusy] = useState(false)
@@ -90,11 +119,8 @@ function ContactFinder({ api, path, row, entry, setEntry }) {
           <p>{person.relevance}</p>
           <div className="contact-links">
             {person.email && <a href={'mailto:' + person.email}>{person.email}</a>}
-            {person.linkedin && <a href={person.linkedin} target="_blank" rel="noreferrer">LinkedIn</a>}
-            {person.website && <a href={person.website} target="_blank" rel="noreferrer">Professional website</a>}
-            <a href={person.source_url} target="_blank" rel="noreferrer">Source</a>
-            {person.email_source_url && person.email_source_url !== person.source_url &&
-              <a href={person.email_source_url} target="_blank" rel="noreferrer">Email source</a>}
+            {contactLinks(person).map(({ label, href }) =>
+              <a key={href} href={href} target="_blank" rel="noreferrer">{label}</a>)}
           </div>
         </li>)}</ul> : null}
     </div>)}
@@ -112,10 +138,12 @@ function DraftCard({ api, path, draft, contacts, kind, active, template, setDraf
   const manual = !selectedContact
   const recipientName = manual ? customName.trim() : selectedContact.name
   const recipient = manual ? {recipient: recipientName} : {contact_id: selected}
+  const hasNewRecipient = Boolean(recipientName && recipientName !== draft?.recipient)
   const endpoint = path + '/outreach/' + kind
 
   async function submit(event) {
     event.preventDefault()
+    if (busy || (!edit && !hasNewRecipient)) return
     setBusy(true)
     setError('')
     try {
@@ -161,9 +189,9 @@ function DraftCard({ api, path, draft, contacts, kind, active, template, setDraf
         </label>}
         {!draft && <small>{template ? 'Your AI draft is saved for the other message type. This template is editable and uses no AI credits.'
           : 'You can generate one AI draft per application.'}</small>}
-        <button className="primary-action" disabled={busy || !recipientName || recipientName === draft?.recipient}>
+        {(!draft || hasNewRecipient) && <button className="primary-action" disabled={busy || !hasNewRecipient}>
           {draft ? (busy ? 'Updating…' : 'Refresh greeting') : template ? 'Use template' : (busy ? 'Writing…' : 'Generate draft')}
-        </button>
+        </button>}
       </>}
     </form>
     {draft && !edit && <div className="saved-outreach">
