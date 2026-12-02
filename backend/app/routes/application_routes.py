@@ -4,6 +4,33 @@ from datetime import UTC
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
+from app.extensions import db
+from app.models import (
+    ApplicationStatusHistory,
+    Document,
+    Interview,
+    Job,
+    JobApplication,
+    JobDocument,
+)
+from app.models.common import utcnow
+from app.models.job_application import OutreachDraft
+from app.models.resume import ApplicationResume, Resume, ResumeExport
+from app.routes.tracking_routes import (
+    TYPES,
+    application_json,
+    attach_document,
+    attach_selected,
+    pdf_upload,
+    remove_builder,
+    resolve_company,
+    save_document,
+    storage_transaction,
+    tracking,
+    unique_title,
+)
+from app.schemas.job_extras import JobExtras, Status, apply_job_extras
+from app.services import company_research
 from flask import abort, g, jsonify, request
 from pydantic import (
     AwareDatetime,
@@ -15,28 +42,6 @@ from pydantic import (
 )
 from sqlalchemy import or_
 from sqlalchemy.orm import joinedload
-
-from app.extensions import db
-from app.models import ApplicationStatusHistory, Document, Interview, Job, JobApplication, JobDocument
-from app.models.job_application import OutreachDraft
-from app.models.common import utcnow
-from app.models.resume import ApplicationResume, Resume, ResumeExport
-from app.routes.tracking_routes import (
-    TYPES,
-    application_json,
-    attach_document,
-    attach_selected,
-    remove_builder,
-    pdf_upload,
-    resolve_company,
-    save_document,
-    storage_transaction,
-    tracking,
-    unique_title,
-)
-from app.schemas.job_extras import JobExtras, Status, apply_job_extras
-
-from app.services import company_research
 
 Name = Annotated[str, Field(min_length=1, max_length=220)]
 

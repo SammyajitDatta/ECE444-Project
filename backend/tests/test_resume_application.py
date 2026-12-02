@@ -5,14 +5,13 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from flask import g
-from werkzeug.exceptions import BadRequest, Conflict
-
 from app.models import Job, JobApplication
 from app.models.resume import Resume
 from app.routes import application_routes as applications
 from app.routes import resume_routes, tracking_routes
 from app.schemas.job_extras import apply_job_extras
+from flask import g
+from werkzeug.exceptions import BadRequest, Conflict
 
 
 @pytest.fixture

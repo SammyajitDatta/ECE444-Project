@@ -5,7 +5,14 @@ from typing import Literal
 from app.routes.profile_routes import SECTIONS
 from app.schemas.job_extras import SalaryCurrency, SalaryPeriod
 from app.schemas.profile import UserFields
-from pydantic import BaseModel, ConfigDict, create_model, field_validator, model_validator, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    create_model,
+    field_validator,
+    model_validator,
+)
 
 
 class Output(BaseModel):

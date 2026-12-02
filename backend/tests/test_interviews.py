@@ -2,10 +2,9 @@ from datetime import UTC
 from unittest.mock import Mock
 
 import pytest
-from werkzeug.exceptions import BadRequest
-
 from app.models import Interview, JobApplication
 from app.routes import application_routes as routes
+from werkzeug.exceptions import BadRequest
 
 
 @pytest.fixture

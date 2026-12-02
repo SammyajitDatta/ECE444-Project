@@ -3,14 +3,13 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from app.models import User
+from app.routes import profile_routes
+from app.services import headshot
 from flask import g
 from PIL import Image
 from werkzeug.datastructures import FileStorage
 from werkzeug.exceptions import HTTPException
-
-from app.models import User
-from app.routes import profile_routes
-from app.services import headshot
 
 
 @pytest.mark.parametrize("fmt", ["JPEG", "PNG"])

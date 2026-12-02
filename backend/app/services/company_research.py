@@ -1,10 +1,9 @@
 from time import time
 from uuid import uuid4
 
-from flask import abort, current_app
-
 from app.extensions import db
 from app.services.outreach_contacts import SEARCH_SECONDS, search_contacts
+from flask import abort, current_app
 
 TOPICS = {
     "company": "Summarize the company's business, products or services, and customers using official sources.",

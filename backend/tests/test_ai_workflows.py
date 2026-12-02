@@ -3,11 +3,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from werkzeug.exceptions import Conflict, UnprocessableEntity
-
 from app.models import Job, Project
 from app.schemas.ai import JobPosting, ResumeSelection
 from app.services import ai_workflows as workflows
+from werkzeug.exceptions import Conflict, UnprocessableEntity
 
 
 @pytest.mark.parametrize("text,currency,period", [
