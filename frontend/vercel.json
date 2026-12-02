@@ -2,7 +2,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://ece444deployment.onrender.com/api/:path*"
+      "destination": "https://applypilot-web-l8eb.onrender.com/api/:path*"
     },
     {
       "source": "/(.*)",
