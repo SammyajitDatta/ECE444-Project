@@ -32,11 +32,12 @@ export async function request(path, { method = 'GET', body, headers, blob = fals
 
   const data = await response.json().catch(() => null)
   if (!response.ok || !data) {
-    const message = data?.error || data?.msg || 'ApplyPilot could not complete the request. Please try again.'
-    const error = new ApiError(message, response.status)
-    error.invalidToken = response.status === 422 && Boolean(data?.msg) && !data?.error
-    throw error
+    const message = response.status === 422 && !path.startsWith('/profile') && !path.startsWith('/ai/') && !path.endsWith('/generate-resume')
+      ? 'Check the information you entered and try again.'
+      : data?.error || data?.msg || 'ApplyPilot could not complete the request. Please try again.'
+    throw new ApiError(message, response.status)
   }
 
   return data
 }
+

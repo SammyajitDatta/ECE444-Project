@@ -345,9 +345,9 @@ def build_resume(user, app_id=None, style="academic", budget=None):
                     value if isinstance(value, (str, list, type(None))) else str(value)
                 )
         context["job"] = posting
-        title = f"{job.title} - {job.company_name_raw}"[:180]
     if not evidence:
         abort(422, "Add profile experience, education, projects or skills before generating.")
+        title = f"{job.title} - {job.company_name_raw}"[:180]
     db.session.remove()
     selection = generate(
         """Select evidence for a single-page resume. The frontend will compare layouts using your rankings.
