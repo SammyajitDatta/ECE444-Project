@@ -1,0 +1,42 @@
+import os
+from datetime import timedelta
+from pathlib import Path
+
+from dotenv import load_dotenv
+from flask import Flask
+from flask_cors import CORS
+
+from app.extensions import db, jwt
+
+
+def create_app() -> Flask:
+    env_path = Path(__file__).resolve().parent.parent / ".env"
+    load_dotenv(env_path)
+    app = Flask(__name__, static_folder=None)
+    app.config.update(
+        SQLALCHEMY_DATABASE_URI=os.environ["DATABASE_URL"],
+        SQLALCHEMY_TRACK_MODIFICATIONS=False,
+        JWT_SECRET_KEY=os.environ["JWT_SECRET_KEY"],
+        JWT_ACCESS_TOKEN_EXPIRES=timedelta(minutes=15),
+    )
+    frontend_origin = os.getenv("FRONTEND_URL", "http://localhost:5173")
+    CORS(
+        app,
+        resources={"/api/*": {"origins": [frontend_origin]}},
+        supports_credentials=True,
+    )
+    db.init_app(app)
+    jwt.init_app(app)
+
+    @app.cli.command("init-db")
+    def init_db():
+        postgres = db.engine.dialect.name == "postgresql"
+        if postgres:
+            with db.engine.begin() as connection:
+                connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+        db.create_all()
+
+    from app.routes.application_routes import tracking
+
+    app.register_blueprint(tracking)
+    return app
