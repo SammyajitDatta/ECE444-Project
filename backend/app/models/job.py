@@ -46,6 +46,9 @@ class Job(TimestampMixin, db.Model):
         cascade="all, delete-orphan",
         foreign_keys="JobApplication.job_id",
     )
+    documents = db.relationship(
+        "JobDocument", back_populates="job", cascade="all, delete-orphan"
+    )
     __table_args__ = (
         UniqueConstraint("id", "user_id", name="uq_job_id_user"),
         CheckConstraint(

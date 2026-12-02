@@ -1,0 +1,38 @@
+:root {
+  color-scheme: light dark;
+
+  /* Surfaces and text */
+  --color-background: light-dark(#f8fafc, #0f172a);
+  --color-surface: light-dark(#ffffff, #1e293b);
+  --color-surface-muted: light-dark(#f1f5f9, #334155);
+  --color-text: light-dark(#0f172a, #f1f5f9);
+  --color-text-muted: light-dark(#475569, #cbd5e1);
+  --color-border: light-dark(#cbd5e1, #475569);
+
+  /* Interactive elements */
+  --color-primary: light-dark(#1d4ed8, #93c5fd);
+  --color-primary-hover: light-dark(#1e40af, #bfdbfe);
+  --color-on-primary: light-dark(#ffffff, #0f172a);
+  --color-primary-surface: light-dark(#dbeafe, #172554);
+  --color-focus: light-dark(#2563eb, #60a5fa);
+
+  /* Status text and backgrounds */
+  --color-success: light-dark(#166534, #86efac);
+  --color-success-surface: light-dark(#dcfce7, #14532d);
+  --color-warning: light-dark(#92400e, #fcd34d);
+  --color-warning-surface: light-dark(#fef3c7, #422006);
+  --color-error: light-dark(#991b1b, #fca5a5);
+  --color-error-surface: light-dark(#fee2e2, #450a0a);
+  --color-info: light-dark(#075985, #7dd3fc);
+  --color-info-surface: light-dark(#e0f2fe, #082f49);
+
+  --color-shadow: light-dark(rgb(15 23 42 / 12%), rgb(0 0 0 / 35%));
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}

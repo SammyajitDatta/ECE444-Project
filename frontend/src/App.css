@@ -1,0 +1,8 @@
+.auth-error {
+  margin: 0;
+  padding: 0.625rem 0.75rem;
+  background: var(--color-error-surface);
+  color: var(--color-error);
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+}

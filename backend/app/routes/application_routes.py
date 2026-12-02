@@ -4,9 +4,20 @@ from typing import Annotated
 from urllib.parse import urlsplit
 
 from app.extensions import db
-from app.models import ApplicationStatusHistory, Job, JobApplication
+from app.models import ApplicationStatusHistory, Job, JobApplication, JobDocument
 from app.models.common import utcnow
-from app.routes.tracking_routes import application_json, resolve_company, tracking
+from app.routes.tracking_routes import (
+    TYPES,
+    application_json,
+    attach_document,
+    attach_selected,
+    pdf_upload,
+    resolve_company,
+    save_document,
+    storage_transaction,
+    tracking,
+    unique_title,
+)
 from app.schemas.job_extras import JobExtras, Status, apply_job_extras
 from flask import abort, g, jsonify, request
 from pydantic import (
@@ -162,49 +173,90 @@ def application_detail(app_id):
             ).model_dump(exclude_unset=True)
         except (KeyError, ValueError):
             abort(400, "Invalid application fields")
-    row = owned(app_id, True)
-    status = values.get("status")
-    if status in {"draft", "pending"}:
-        values["applied_at"] = None
-    elif (
-        status == "applied"
-        and row.status == "pending"
-        and "applied_at" not in values
-    ):
-        values["applied_at"] = utcnow()
-    apply_job_extras(row.job, values)
-    for key, value in values.items():
-        if key in JobExtras.model_fields:
-            continue
-        if key == "company":
-            company = resolve_company(value)
-            row.job.company_id, row.job.company_name_raw = company.id, company.name
-        elif key == "position":
-            row.job.title = value
-        elif key in {"location", "source_url", "description"}:
-            setattr(row.job, key, value)
-        else:
-            if key == "status" and row.status != value:
-                db.session.add(
-                    ApplicationStatusHistory(
-                        application_id=row.id,
-                        old_status=row.status,
-                        new_status=value,
+    if set(request.files).difference(TYPES):
+        abort(400, "Unknown attachment type")
+    uploads = {kind: pdf_upload(kind) for kind in request.files}
+    with storage_transaction() as (storage, keys):
+        row = owned(app_id, True)
+        status = values.get("status")
+        if status in {"draft", "pending"}:
+            values["applied_at"] = None
+        elif (
+            status == "applied"
+            and row.status == "pending"
+            and "applied_at" not in values
+        ):
+            values["applied_at"] = utcnow()
+        apply_job_extras(row.job, values)
+        for key, value in values.items():
+            if key in JobExtras.model_fields:
+                continue
+            if key == "company":
+                company = resolve_company(value)
+                row.job.company_id, row.job.company_name_raw = company.id, company.name
+            elif key == "position":
+                row.job.title = value
+            elif key in {"location", "source_url", "description"}:
+                setattr(row.job, key, value)
+            else:
+                if key == "status" and row.status != value:
+                    db.session.add(
+                        ApplicationStatusHistory(
+                            application_id=row.id,
+                            old_status=row.status,
+                            new_status=value,
+                        )
                     )
-                )
-                row.last_status_at = utcnow()
-            setattr(row, key, value)
-    db.session.commit()
+                    row.last_status_at = utcnow()
+                setattr(row, key, value)
+        attach_selected(row)
+        for kind, upload in uploads.items():
+            title = unique_title(
+                f"{row.job.company_name_raw}_{row.job.title}"[: 219 - len(kind)]
+                + "_"
+                + kind
+            )
+            attach_document(row, save_document(kind, title, upload, storage, keys))
     return jsonify(detail(row))
 
 
 @tracking.delete("/applications/<int:app_id>")
 def delete_application(app_id):
-    row = owned(app_id, True)
-    job = row.job
-    db.session.delete(row)
-    db.session.flush()
-    if not JobApplication.query.filter_by(job_id=job.id).first():
-        db.session.delete(job)
-    db.session.commit()
+    backups = {}
+    try:
+        with storage_transaction() as (storage, _):
+            row = owned(app_id, True)
+            job = row.job
+            db.session.delete(row)
+            db.session.flush()
+            if not JobApplication.query.filter_by(job_id=job.id).first():
+                documents = [link.document for link in job.documents]
+                db.session.delete(job)
+                db.session.flush()
+                for doc in documents:
+                    if JobDocument.query.filter_by(document_id=doc.id).first():
+                        continue
+                    key = doc.file_url.lstrip("/")
+                    if storage.exists(key):
+                        backups[key] = storage.read(key)
+                        storage.delete(key)
+                    db.session.delete(doc)
+    except Exception:
+        for key, data in backups.items():
+            storage.save(key, data)
+        raise
     return "", 204
+
+
+@tracking.delete("/applications/<int:app_id>/attachments/resume")
+def clear_resume(app_id):
+    expected = request.get_json()
+    if not isinstance(expected, dict) or not isinstance(expected.get("document_id"), int):
+        abort(400, "Identify the resume to clear.")
+    with storage_transaction():
+        row = owned(app_id, True)
+        link = next((item for item in row.job.documents if item.document.document_type == "resume"), None)
+        if not link or link.document_id != expected["document_id"]:
+            abort(409, "The attachment changed. Reload this application.")
+        db.session.delete(link)
+    return jsonify(detail(row))
