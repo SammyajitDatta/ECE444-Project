@@ -20,6 +20,14 @@ def create_app() -> Flask:
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
         JWT_SECRET_KEY=os.environ["JWT_SECRET_KEY"],
         JWT_ACCESS_TOKEN_EXPIRES=timedelta(minutes=15),
+        JWT_REFRESH_TOKEN_EXPIRES=timedelta(days=7),
+        JWT_TOKEN_LOCATION=["headers", "cookies"],
+        JWT_COOKIE_SECURE=not app.debug,
+        JWT_COOKIE_HTTPONLY=True,
+        JWT_COOKIE_SAMESITE="Lax",
+        JWT_COOKIE_CSRF_PROTECT=True,
+        JWT_REFRESH_COOKIE_PATH="/api/auth",
+        GOOGLE_CLIENT_ID=os.getenv("GOOGLE_CLIENT_ID", "").strip(),
     )
     frontend_origin = os.getenv("FRONTEND_URL", "http://localhost:5173")
     CORS(
@@ -46,6 +54,8 @@ def create_app() -> Flask:
 
     from app.routes import ai_routes  # noqa: F401 - registers the job import endpoint
     from app.routes.application_routes import tracking
+    from app.routes.auth_routes import auth_bp
 
+    app.register_blueprint(auth_bp)
     app.register_blueprint(tracking)
     return app

@@ -30,6 +30,19 @@ class User(TimestampMixin, db.Model):
     portfolio_url = db.Column(db.Text)
     website_url = db.Column(db.Text)
 
+    # Authentication
+    auth_identities = db.relationship(
+        "AuthIdentity",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+
+    auth_sessions = db.relationship(
+        "AuthSession",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+
     # Job tracking
     jobs = db.relationship(
         "Job",
