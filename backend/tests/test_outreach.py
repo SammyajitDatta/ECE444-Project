@@ -3,14 +3,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from pydantic import ValidationError
-from werkzeug.exceptions import BadRequest, Conflict, GatewayTimeout
-
 from app.models.job_application import OutreachDraft
 from app.schemas.ai import OutreachRequest, RecipientChange
 from app.services import outreach
 from app.services import outreach_contacts as contacts
 from app.services.company_research import RESEARCH_VERSION
+from pydantic import ValidationError
+from werkzeug.exceptions import BadRequest, Conflict, GatewayTimeout
 
 
 @pytest.fixture

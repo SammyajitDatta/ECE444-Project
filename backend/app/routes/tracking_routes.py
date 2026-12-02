@@ -3,13 +3,6 @@ from datetime import UTC, date, datetime, time
 from io import BytesIO
 from pathlib import PureWindowsPath
 
-from flask import Blueprint, current_app, g, jsonify, request, send_file
-from flask_jwt_extended import get_jwt_identity, jwt_required
-from pydantic import AwareDatetime, TypeAdapter, ValidationError
-from pypdf import PdfReader
-from sqlalchemy.dialects.postgresql import insert
-from werkzeug.exceptions import HTTPException, abort
-
 from app.extensions import db
 from app.models import (
     Company,
@@ -24,6 +17,12 @@ from app.models.common import normalize_name, utcnow
 from app.models.resume import ApplicationResume, Resume, ResumeExport
 from app.repos.storage_repository import get_storage_repository
 from app.schemas.job_extras import JobExtras, Status, apply_job_extras
+from flask import Blueprint, current_app, g, jsonify, request, send_file
+from flask_jwt_extended import get_jwt_identity, jwt_required
+from pydantic import AwareDatetime, TypeAdapter, ValidationError
+from pypdf import PdfReader
+from sqlalchemy.dialects.postgresql import insert
+from werkzeug.exceptions import HTTPException, abort
 
 tracking = Blueprint("tracking", __name__, url_prefix="/api")
 TYPES = ("resume", "cover_letter", "transcript")

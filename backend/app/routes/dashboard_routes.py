@@ -1,11 +1,10 @@
-from flask import g, jsonify
-from sqlalchemy import func
-
 from app.extensions import db
 from app.models import Experience, Interview, Job, JobApplication, Skill, UserSkill
 from app.models.common import utcnow
 from app.routes.tracking_routes import tracking
 from app.schemas.dashboard import Dashboard
+from flask import g, jsonify
+from sqlalchemy import func
 
 
 @tracking.get("/dashboard")

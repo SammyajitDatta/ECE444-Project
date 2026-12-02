@@ -8,12 +8,12 @@ from app.schemas.auth import (
     ConfigResponse,
     ErrorResponse,
     ForgotPasswordRequest,
-    ResetPasswordRequest,
     GoogleLoginRequest,
     LoginRequest,
     LoginResponse,
     MessageResponse,
     RegisterRequest,
+    ResetPasswordRequest,
 )
 from app.services.auth_service import AuthError, AuthService
 from app.services.password_reset import request_reset, reset_password
