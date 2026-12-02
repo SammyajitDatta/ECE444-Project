@@ -7,6 +7,7 @@ from flask import Flask
 from flask_cors import CORS
 
 from app.extensions import db, jwt
+from app.repos.ai_repository import create_ai_repository
 from app.repos.storage_repository import create_storage_repository
 
 
@@ -28,6 +29,7 @@ def create_app() -> Flask:
     )
     db.init_app(app)
     jwt.init_app(app)
+    app.extensions["ai_repository"] = create_ai_repository()
     app.extensions["storage_repository"] = create_storage_repository(env_path.parent)
 
     @app.cli.command("init-db")
@@ -37,7 +39,12 @@ def create_app() -> Flask:
             with db.engine.begin() as connection:
                 connection.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS pg_trgm")
         db.create_all()
+        if postgres:
+            migration = env_path.parent / "migrations" / "20261201_application_research.sql"
+            with db.engine.begin() as connection:
+                connection.exec_driver_sql(migration.read_text(encoding="utf-8"))
 
+    from app.routes import ai_routes  # noqa: F401 - registers the job import endpoint
     from app.routes.application_routes import tracking
 
     app.register_blueprint(tracking)

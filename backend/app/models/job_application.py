@@ -37,6 +37,7 @@ class JobApplication(TimestampMixin, db.Model):
     )
     next_action_at = db.Column(db.DateTime(timezone=True))
     follow_up_at = db.Column(db.DateTime(timezone=True))
+    research = db.Column(db.JSON)
     notes = db.Column(db.Text)
     rejection_reason = db.Column(db.Text)
     offer_salary = db.Column(db.Numeric(12, 2))

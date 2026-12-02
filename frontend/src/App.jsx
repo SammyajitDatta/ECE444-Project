@@ -6,9 +6,9 @@ import { ApplicationBoard, ApplicationDetail } from './pages/Jobs/Applications.j
 import './styles/workspace.css'
 import './App.css'
 
-function ExistingApplication({ api }) {
+function ExistingApplication({ api, research = false }) {
   const { id } = useParams()
-  return <ApplicationDetail key={id} api={api}/>
+  return <ApplicationDetail key={id + (research ? '/research' : '')} api={api} research={research}/>
 }
 
 export default function App() {
@@ -19,7 +19,7 @@ export default function App() {
     try {
       return await request(path, { method, body, blob, headers: { Authorization: 'Bearer ' + token } })
     } catch (err) {
-      if ([401, 403, 422].includes(err.status)) {
+      if ([401, 403].includes(err.status) || err.invalidToken) {
         setToken('')
         setError('Enter a valid access token to continue.')
       }
@@ -59,6 +59,7 @@ export default function App() {
       <Route path="/applications" element={<ApplicationBoard api={api}/>}/>
       <Route path="/applications/new" element={<ApplicationDetail key="new" api={api} creating/>}/>
       <Route path="/applications/:id" element={<ExistingApplication api={api}/>}/>
+      <Route path="/applications/:id/research" element={<ExistingApplication api={api} research/>}/>
       <Route path="*" element={<Navigate replace to="/applications"/>}/>
     </Routes>
   </>
