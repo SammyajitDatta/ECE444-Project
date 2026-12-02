@@ -66,8 +66,13 @@ export function ApplicationDetail({ api, creating = false, research = false }) {
     return () => { active = false }
   }, [api, creating, path])
 
-  async function save(data) {
+  async function save(data, openResume) {
     const updated = await api(creating ? '/applications' : path, creating ? 'POST' : 'PATCH', data)
+    if (openResume) {
+      const builder = updated.documents.find(doc => doc.document_type === 'resume')?.source_resume_id || updated.draft_resume_id
+      navigate(builder ? '/resumes/' + builder : '/resumes/new?applicationId=' + updated.id)
+      return
+    }
     if (creating) { navigate('/applications/' + updated.id, { replace: true }); return }
     setRow(updated)
     setVersion(value => value + 1)
@@ -141,7 +146,7 @@ function Editor({ job, api, save, creating, busy, setBusy, onCleared, onChange }
     if (!creating) form.set('fields', JSON.stringify(changes))
     setBusy(true)
     setError('')
-    try { await save(form) }
+    try { await save(form, event.nativeEvent.submitter?.value === 'resume') }
     catch (err) { setError(err.message) }
     finally { setBusy(false) }
   }

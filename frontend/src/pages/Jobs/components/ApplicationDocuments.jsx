@@ -31,13 +31,14 @@ function AttachmentDialog({ api, onPick, onClose }) {
   </dialog>
 }
 
-export default function ApplicationDocuments({ documents = [], applicationId, busy, api, onCleared, onClearing }) {
+export default function ApplicationDocuments({ documents = [], applicationId, draftId, pending, busy, api, onCleared, onClearing }) {
   const [selected, setSelected] = useState(null)
   const [fileName, setFileName] = useState('')
   const [choosing, setChoosing] = useState(false)
   const [error, setError] = useState('')
   const input = useRef(null)
   const doc = selected || documents.find(item => item.document_type === 'resume')
+  const builder = doc?.source_resume_id || (!doc && draftId)
 
   async function clear() {
     setError('')
@@ -81,6 +82,8 @@ export default function ApplicationDocuments({ documents = [], applicationId, bu
         {doc || fileName
           ? <button type="button" disabled={busy} onClick={clear}>Clear</button>
           : <button type="button" disabled={busy} onClick={() => setChoosing(true)}>Select saved</button>}
+        {!selected && !fileName && (builder || (pending && !doc)) &&
+          <button type="submit" value="resume" disabled={busy}>{builder ? 'Open résumé draft' : 'Generate tailored résumé'}</button>}
       </div>
     </div>
     {error && <p role="alert">{error}</p>}

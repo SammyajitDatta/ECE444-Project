@@ -51,11 +51,15 @@ def create_app() -> Flask:
             migration = env_path.parent / "migrations" / "20261201_application_research.sql"
             with db.engine.begin() as connection:
                 connection.exec_driver_sql(migration.read_text(encoding="utf-8"))
+                headshot = env_path.parent / "migrations" / "20261201_profile_headshot.sql"
+                connection.exec_driver_sql(headshot.read_text(encoding="utf-8"))
 
-    from app.routes import ai_routes  # noqa: F401 - registers the job import endpoint
+    from app.routes import ai_routes, resume_routes  # noqa: F401 - attach routes to tracking
     from app.routes.application_routes import tracking
     from app.routes.auth_routes import auth_bp
+    from app.routes.profile_routes import profile_bp
 
+    app.register_blueprint(profile_bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(tracking)
     return app

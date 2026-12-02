@@ -69,3 +69,12 @@ class JobApplication(TimestampMixin, db.Model):
         cascade="all, delete-orphan",
         order_by="ApplicationStatusHistory.changed_at",
     )
+
+    @property
+    def resume_document(self):
+        return next((link.document for link in self.job.documents if link.document.document_type == "resume"), None)
+
+    @property
+    def resume_document_id(self):
+        doc = self.resume_document
+        return doc.id if doc else None

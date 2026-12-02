@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { Navigate, Route, Routes, useLocation, useParams } from 'react-router'
 import { restoreSession } from './api/auth.js'
 import { authenticatedClient } from './api/profile.js'
@@ -8,6 +8,9 @@ import SignInPage from './pages/SignIn/SignInPage.jsx'
 import { ApplicationBoard, ApplicationDetail } from './pages/Jobs/Applications.jsx'
 import './styles/workspace.css'
 import './App.css'
+
+const ProfilePage = lazy(() => import('./pages/Profile/ProfilePage.jsx'))
+const ResumePage = lazy(() => import('./pages/Resume/ResumePage.jsx'))
 
 function ExistingApplication({ api, research = false }) {
   const { id } = useParams()
@@ -79,14 +82,25 @@ export default function App() {
     </Routes>
   )
 
+  function updateUser(profile) {
+    setSession(current => current && ({ ...current, user: { ...current.user,
+      first_name: profile.first_name, last_name: profile.last_name, email: profile.email } }))
+  }
+
   return <>
     <Navbar onSignedOut={endSession}/>
     <Routes>
+      <Route path="/profile/:section?" element={<Suspense fallback={<p>Opening profile…</p>}>
+        <ProfilePage token={token} onUserChange={updateUser} onExpired={endSession}/>
+      </Suspense>}/>
+      <Route path="/resumes/:resumeId?" element={<Suspense fallback={<p>Opening résumés…</p>}>
+        <ResumePage api={api}/>
+      </Suspense>}/>
       <Route path="/applications" element={<ApplicationBoard api={api}/>}/>
       <Route path="/applications/new" element={<ApplicationDetail key="new" api={api} creating/>}/>
       <Route path="/applications/:id" element={<ExistingApplication api={api}/>}/>
       <Route path="/applications/:id/research" element={<ExistingApplication api={api} research/>}/>
-      <Route path="*" element={<Navigate replace to={/^\/applications(?:[/?#]|$)/.test(location.state?.from || '') ? location.state.from : '/applications'}/>}/>
+      <Route path="*" element={<Navigate replace to={/^\/(?:applications|profile|resumes)(?:[/?#]|$)/.test(location.state?.from || '') ? location.state.from : '/applications'}/>}/>
     </Routes>
   </>
 }

@@ -39,3 +39,4 @@ export function authenticatedClient(initialToken, prefix = '') {
     }
   }
 }
+export const profileClient = token => authenticatedClient(token, '/profile')
