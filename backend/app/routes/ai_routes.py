@@ -1,9 +1,15 @@
 from app.extensions import db
 from app.models import User
+from app.routes.profile_routes import profile_bp
 from app.routes.tracking_routes import tracking
 from app.schemas.ai import GenerateResumeRequest
 from app.services.ai_gateway import read_document
-from app.services.ai_workflows import build_resume, generate_resume, parse_job
+from app.services.ai_workflows import (
+    build_resume,
+    generate_resume,
+    import_profile,
+    parse_job,
+)
 from app.services.public_posting import fetch_posting
 from flask import abort, g, jsonify, request
 from pydantic import ValidationError
@@ -25,6 +31,15 @@ def parse_job_upload():
         document, final_url = fetch_posting(url.strip())
         return jsonify(parse_job(document) | {"source_url": final_url})
     return jsonify(parse_job(uploaded_document()))
+
+
+@profile_bp.post("/import")
+def import_resume_upload():
+    document = uploaded_document()
+    mode = request.form.get("mode", "merge")
+    if mode not in {"merge", "replace"}:
+        abort(400, "Choose a valid profile import mode.")
+    return jsonify(import_profile(g.user, document, replace=mode == "replace"))
 
 
 @tracking.post("/ai/resume")

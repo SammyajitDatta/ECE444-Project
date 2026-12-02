@@ -111,7 +111,7 @@ def detail(row):
         follow_up_at=iso(row.follow_up_at),
     )
     result["research"] = {
-        topic: company_research.public_entry(entry)
+        topic: company_research.public_entry(entry, topic)
         for topic, entry in (row.research or {}).items() if topic in company_research.TOPICS
     }
     return result

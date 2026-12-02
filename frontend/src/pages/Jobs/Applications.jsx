@@ -152,7 +152,7 @@ function Editor({ job, api, save, creating, busy, setBusy, onCleared, onChange }
   }
   return <>
     <details className="posting-import"><summary>Import job posting</summary>
-      <AiDocumentImport label="Job posting (HTML, text, or PDF)" action="Fill job details"
+      <AiDocumentImport allowUrl label="Job posting (HTML, text, or PDF)" action="Fill job details"
         disabled={busy} onBusy={setBusy} importFile={importPosting}/>
       {importVersion > 0 && <p role="status">Review the imported details before saving.</p>}
     </details>
