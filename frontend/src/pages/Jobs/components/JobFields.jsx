@@ -12,7 +12,8 @@ export default function JobFields({ job, version, status, onStatus, busy, api, o
       <label><span>Status <small className="required-label">Required</small></span><select name="status" required value={status} onChange={e=>onStatus(e.target.value)}>{statuses.map(value=><option key={value} value={value}>{label(value)}</option>)}</select></label>
       <label>Location<input name="location" maxLength={220} defaultValue={job.location || ''}/></label>
     </fieldset>
-    <ApplicationDocuments onClearing={onClearing} onCleared={onCleared} applicationId={job.id} documents={job.documents} busy={busy} api={api}/>
+    <ApplicationDocuments onClearing={onClearing} onCleared={onCleared} applicationId={job.id} documents={job.documents}
+      draftId={job.draft_resume_id} pending={status === 'pending'} busy={busy} api={api}/>
     <fieldset key={'details' + version} className="editor-fields" disabled={busy}>
     <label>Job posting URL<input type="url" name="source_url" defaultValue={job.source_url || ''}/></label>
     <label>Job type<select name="employment_type" defaultValue={job.employment_type || ''}><option value="">Select job type</option>{options.map(value => <option key={value}>{value}</option>)}</select></label>

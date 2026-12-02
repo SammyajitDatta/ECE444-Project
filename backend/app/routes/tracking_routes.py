@@ -13,6 +13,7 @@ from app.models import (
     User,
 )
 from app.models.common import normalize_name, utcnow
+from app.models.resume import ApplicationResume, Resume, ResumeExport
 from app.repos.storage_repository import get_storage_repository
 from app.schemas.job_extras import JobExtras, Status, apply_job_extras
 from flask import Blueprint, current_app, g, jsonify, request, send_file
@@ -118,6 +119,7 @@ def document_json(doc):
         "document_type": doc.document_type,
         "original_filename": doc.original_filename,
         "file_url": doc.file_url,
+        "source_resume_id": doc.export_record.resume_id if doc.export_record else None,
     }
 
 
@@ -193,9 +195,24 @@ def attach_selected(application):
         attach_document(application, doc)
 
 
+def remove_builder(key):
+    resume = (
+        Resume.query.filter_by(id=key, user_id=g.owner).with_for_update().first_or_404()
+    )
+    ApplicationResume.query.filter_by(resume_id=key).delete()
+    ResumeExport.query.filter_by(resume_id=key).delete()
+    db.session.delete(resume)
+
+
 def application_json(application):
     job = application.job
+    context = db.session.get(ApplicationResume, application.id)
     return dict(
+        draft_resume_id=context.resume_id
+        if context
+        and application.status == "pending"
+        and not application.resume_document_id
+        else None,
         id=application.id,
         job_id=job.id,
         company=job.company_name_raw,

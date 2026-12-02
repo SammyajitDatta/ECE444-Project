@@ -19,6 +19,8 @@ class User(TimestampMixin, db.Model):
     summary = db.Column(db.Text)
     phone = db.Column(db.String(40))
 
+    headshot_key = db.Column(db.Text)
+
     # Location
     city = db.Column(db.String(120))
     region = db.Column(db.String(120))
@@ -43,6 +45,76 @@ class User(TimestampMixin, db.Model):
         cascade="all, delete-orphan",
     )
 
+    # Skills and experience
+    skills = db.relationship(
+        "UserSkill",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    experiences = db.relationship(
+        "Experience",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+
+    # Education and qualifications
+    educations = db.relationship(
+        "Education",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    certifications = db.relationship(
+        "Certification",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    awards = db.relationship(
+        "Award",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+
+    # Projects and publications
+    projects = db.relationship(
+        "Project",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    publications = db.relationship(
+        "Publication",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+
+    # Extracurricular activities
+    extracurriculars = db.relationship(
+        "Extracurricular",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    competitions = db.relationship(
+        "Competition",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+
+    # Additional profile information
+    languages = db.relationship(
+        "Language",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    links = db.relationship(
+        "UserLink",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    custom_sections = db.relationship(
+        "CustomSection",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+
     # Job tracking
     jobs = db.relationship(
         "Job",
@@ -55,6 +127,7 @@ class User(TimestampMixin, db.Model):
         cascade="all, delete-orphan",
     )
 
+    # Uploaded documents
     documents = db.relationship(
         "Document",
         back_populates="user",

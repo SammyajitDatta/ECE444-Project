@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from app.extensions import db
 from app.models import ApplicationStatusHistory, Job, JobApplication, JobDocument
 from app.models.common import utcnow
+from app.models.resume import ApplicationResume, Resume, ResumeExport
 from app.routes.tracking_routes import (
     TYPES,
     application_json,
@@ -248,6 +249,9 @@ def delete_application(app_id):
         with storage_transaction() as (storage, _):
             row = owned(app_id, True)
             job = row.job
+            context = db.session.get(ApplicationResume, row.id)
+            if context:
+                db.session.delete(context)
             db.session.delete(row)
             db.session.flush()
             if not JobApplication.query.filter_by(job_id=job.id).first():
@@ -255,7 +259,9 @@ def delete_application(app_id):
                 db.session.delete(job)
                 db.session.flush()
                 for doc in documents:
-                    if JobDocument.query.filter_by(document_id=doc.id).first():
+                    if (JobDocument.query.filter_by(document_id=doc.id).first()
+                        or ResumeExport.query.filter_by(document_id=doc.id).first()
+                        or Resume.query.filter_by(document_id=doc.id).first()):
                         continue
                     key = doc.file_url.lstrip("/")
                     if storage.exists(key):
@@ -280,4 +286,7 @@ def clear_resume(app_id):
         if not link or link.document_id != expected["document_id"]:
             abort(409, "The attachment changed. Reload this application.")
         db.session.delete(link)
+        context = db.session.get(ApplicationResume, row.id)
+        if context:
+            db.session.delete(context)
     return jsonify(detail(row))

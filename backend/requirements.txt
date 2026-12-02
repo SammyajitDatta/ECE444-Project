@@ -12,3 +12,4 @@ urllib3
 certifi
 argon2-cffi
 google-auth
+Pillow

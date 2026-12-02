@@ -1,7 +1,14 @@
 import re
+from datetime import date
+from uuid import uuid4
 
-from app.routes.application_routes import ApplicationFields
-from app.schemas.ai import JobPosting
+from app.extensions import db
+from app.models.resume import ApplicationResume, Resume
+from app.routes.application_routes import ApplicationFields, owned
+from app.routes.profile_routes import SECTIONS
+from app.schemas.ai import JobPosting, ResumeSelection
+from app.schemas.profile import ProfileResponse
+from app.schemas.resume import ResumeDraft
 from app.services.ai_gateway import generate
 from app.services.public_posting import hiring_target_range
 from flask import abort
@@ -90,3 +97,236 @@ def complete_rate_units(posting, text):
         ):
             posting["salary_period"] = period
             posting["salary_currency"] = posting["salary_currency"] or currency
+
+
+def snapshot(user):
+    return ProfileResponse.model_validate(user).model_dump(mode="json")
+
+
+def join(*values):
+    return " · ".join(str(v) for v in values if v)
+
+
+def selected_rows(rows, ids):
+    by_id = {row["id"]: row for row in rows}
+    if len(ids) != len(set(ids)) or any(key not in by_id for key in ids):
+        abort(422, "The generated resume references an unavailable or repeated detail.")
+    return [by_id[key] for key in ids]
+
+
+def draft_entry(kind, row, lines=()):
+    def first(*keys):
+        return next((row[k] for k in keys if row.get(k)), "")
+
+    subtitles = {
+        "educations": join(row.get("degree"), first("program_name", "field_of_study")),
+        "publications": join(
+            ", ".join(row.get("authors", [])), first("publisher", "journal_or_venue")
+        ),
+        "competitions": join(row.get("placement"), row.get("organizer"), row.get("team_name"), row.get("role")),
+        "extracurriculars": join(row.get("role"), row.get("organization")),
+    }
+    dates = [
+        first("start_date", "issue_date", "date_received", "published_at"),
+        "Present"
+        if row.get("is_current")
+        else first("end_date", "expected_graduation_date", "expiry_date"),
+    ]
+    subtitle = (
+        first(
+            "organization_name", "issuing_organization", "issuer", "role", "proficiency"
+        )
+        if kind != "skills"
+        else ""
+    )
+    return {
+        "id": str(uuid4()),
+        "sourceId": row.get("id"),
+        "title": first("job_title", "institution", "name", "title"),
+        "subtitle": subtitles.get(kind, subtitle),
+        "dates": " – ".join(
+            date.fromisoformat(v).strftime("%b %Y") if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) else v
+            for v in dates if v
+        ),
+        "location": first("location"),
+        "gpa": first("grade") if kind == "educations" else None,
+        "url": first("project_url", "url", "credential_url"),
+        "repositoryUrl": first("repository_url") if kind == "projects" else "",
+        "body": str(first("description", "summary", "abstract", "notes", "content")),
+        "rating": (row.get("proficiency") or "") if kind == "skills" else "",
+        "lines": [
+            {"id": str(uuid4()), "text": text, "enabled": True} for text in lines
+        ],
+    }
+
+
+def build_resume(user, app_id=None, style="academic", budget=None):
+    profile = snapshot(user)
+    # The header is managed by the builder. Send only evidence for the resume body.
+    evidence = {
+        kind: [{key: value for key, value in row.items()
+                if value and key not in {"location", "created_at", "updated_at", "user_id"}}
+               for row in profile[kind]]
+        for kind in SECTIONS if kind != "links" and profile.get(kind)
+    }
+    context = {"profile": evidence, "template": style,
+               "body_font_pt": 12 if style == "engineering" else 11}
+    if budget:
+        context["layout_points"] = budget.model_dump()
+    title = "My resume"
+    if app_id is not None:
+        job = owned(app_id).job
+        posting = {}
+        for column in job.__table__.columns:
+            if column.name not in {"id", "user_id", "company_id"}:
+                value = getattr(job, column.name)
+                posting[column.name] = (
+                    value if isinstance(value, (str, list, type(None))) else str(value)
+                )
+        context["job"] = posting
+        title = f"{job.title} - {job.company_name_raw}"[:180]
+    if not evidence:
+        abort(422, "Add profile experience, education, projects or skills before generating.")
+    db.session.remove()
+    selection = generate(
+        """Select evidence for a single-page resume. The frontend will compare layouts using your rankings.
+1. Identify the job's most important requirements. Without a job, target the career direction supported by the profile.
+2. Start with an empty body. Return only entries and details worth showing, including useful alternates just beyond
+   the likely fit. Omission is the cutoff: omit weak, generic or redundant material even if space remains.
+3. Score importance from 1 (useful extra) to 5 (indispensable evidence of a major requirement), across ALL sections.
+   Score each bullet separately. In covers, use short, consistent labels for the specific job requirements
+   evidenced by that item. Reuse the same label across items; use [] if none. On entries, tag only evidence
+   visible in the title, credential or skill itself. Put bullet-specific requirements on their bullets.
+   For example, a project titled "Lab monitor" might cover nothing by title; its FreeRTOS scheduling bullet
+   could score 5 and cover ["RTOS"] for a firmware job. Prefer demonstrated results over keyword lists.
+   Select relevant skills individually. Include descriptions only when they add distinct evidence.
+   For skills, prefer a few shared categories such as Languages, Frameworks, Databases or Tools.
+   Set skill_group to the same concise label for skills that belong together. Avoid creating a category per skill.
+   Use null for non-skills or when grouping a very short list adds no clarity.
+4. Budget in PDF points when layout_points is supplied. main and sidebar are available vertical space after the header.
+   Entry keys are section:id. Header costs are shared by bullets of that entry, heading costs shared by a section.
+   Bullet costs correspond to source lines in order. Courses and single-column skills can share a wrapped line.
+   Portrait puts skills and languages in a separate sidebar. Academic and Engineering use one column.
+5. Use only IDs from the indicated source entry. Return entries in intended display order; within work and education
+   put current and recent entries first. List strongest bullets and most relevant courses first.
+6. compact is optional: use null for a good original bullet. Otherwise lightly shorten it or use **bold** on one
+   meaningful term. Preserve attribution, action, scope, technologies and outcome. Never invent numbers or borrow
+   facts from the posting. The original remains available to the fitter.
+7. Default summary to null. Only for a specified job, optionally write one short original, factual summary if it
+   explains a useful connection across the selected evidence. It is a last-priority option for unused space.
+   Do not write contact information, locations, objectives or generic filler.""",
+        context,
+        ResumeSelection,
+    )
+    sections = {}
+
+    def add(kind, entry):
+        if kind not in sections:
+            sections[kind] = {
+                "id": str(uuid4()),
+                "kind": kind,
+                "label": {"educations": "Education", "experiences": "Experience"}.get(
+                    kind, kind.replace("_", " ").title()
+                ),
+                "enabled": True,
+                "entries": [],
+            }
+        sections[kind]["entries"].append(entry)
+
+    priorities = {}
+    if app_id and selection.summary and selection.summary.casefold() != (profile.get("summary") or "").strip().casefold():
+        add("summary", draft_entry("summary", {"summary": selection.summary}))
+    seen = set()
+    skill_labels = {}
+    for pick in selection.entries:
+        source = (pick.section, pick.source_id)
+        if source in seen:
+            abort(422, "The generated resume repeated an entry.")
+        seen.add(source)
+        (row,) = selected_rows(evidence.get(pick.section, []), [pick.source_id])
+        lines = [
+            r["content"] for r in selected_rows(row.get("lines", []), [b.line_id for b in pick.bullets])
+        ]
+        selected = draft_entry(pick.section, row, lines)
+        if pick.section == "skills" and pick.skill_group:
+            label = " ".join(pick.skill_group.split())
+            selected["subtitle"] = skill_labels.setdefault(label.casefold(), label)
+        selected["location"] = ""
+        ranking = {"importance": pick.importance, "covers": pick.covers, "bullets": {}}
+        for line, choice in zip(selected["lines"], pick.bullets):
+            compact = choice.compact
+            # Quantified claims cannot acquire new numbers during compression.
+            if compact and set(re.findall(r"\d+(?:[.,]\d+)*%?", compact)) - set(re.findall(r"\d+(?:[.,]\d+)*%?", line["text"])):
+                compact = None
+            ranking["bullets"][line["id"]] = {
+                "importance": choice.importance, "compact": compact, "source_id": choice.line_id,
+                "covers": choice.covers,
+            }
+        priorities[selected["id"]] = ranking
+        courses = selected_rows(row.get("courses", []), pick.course_ids)
+        if pick.section == "educations":
+            selected["courses"] = [
+                name for course in courses if (name := course.get("name") or course.get("code"))
+            ]
+        if not pick.include_description:
+            selected["body"] = ""
+        add(pick.section, selected)
+    if not seen:
+        abort(422, "No relevant profile evidence was selected. Add details and try again.")
+    contact = {
+        "email": profile["email"],
+        "phone": profile["phone"] or "",
+        "location": "",
+    }
+    for label, key in [
+        ("LinkedIn", "linkedin_url"),
+        ("GitHub", "github_url"),
+        ("portfolio", "portfolio_url"),
+        ("website", "website_url"),
+    ]:
+        contact[label] = profile[key] or ""
+    return ResumeDraft(
+        title=title,
+        style=style,
+        bars=True,
+        photo="",
+        name=" ".join(filter(None, [profile["first_name"], profile["last_name"]])),
+        headline=profile["headline"] or "",
+        contact=contact,
+        sections=list(sections.values()),
+    ), priorities
+
+
+def generate_resume(user, app_id):
+    owner = user.id
+
+    def current_resume(lock=False):
+        application = owned(app_id, lock)
+        if application.status != "pending" or application.resume_document_id:
+            abort(409, "Open the attached resume from the application.")
+        context = db.session.get(ApplicationResume, app_id)
+        if context:
+            existing = db.session.get(Resume, context.resume_id)
+            return {
+                "id": existing.id,
+                "revision": existing.revision,
+                "draft": existing.draft,
+            }
+
+    if existing := current_resume():
+        return existing
+    draft, _ = build_resume(user, app_id)
+    if existing := current_resume(lock=True):
+        return existing
+    row = Resume(
+        id=str(uuid4()),
+        user_id=owner,
+        revision=1,
+        title=draft.title,
+        draft=draft.model_dump(),
+    )
+    db.session.add(row)
+    db.session.flush()
+    db.session.add(ApplicationResume(application_id=app_id, resume_id=row.id))
+    db.session.commit()
+    return {"id": row.id, "revision": row.revision, "draft": row.draft}

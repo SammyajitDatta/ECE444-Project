@@ -1,8 +1,12 @@
+from app.extensions import db
+from app.models import User
 from app.routes.tracking_routes import tracking
+from app.schemas.ai import GenerateResumeRequest
 from app.services.ai_gateway import read_document
-from app.services.ai_workflows import parse_job
+from app.services.ai_workflows import build_resume, generate_resume, parse_job
 from app.services.public_posting import fetch_posting
-from flask import abort, jsonify, request
+from flask import abort, g, jsonify, request
+from pydantic import ValidationError
 
 
 def uploaded_document():
@@ -21,3 +25,20 @@ def parse_job_upload():
         document, final_url = fetch_posting(url.strip())
         return jsonify(parse_job(document) | {"source_url": final_url})
     return jsonify(parse_job(uploaded_document()))
+
+
+@tracking.post("/ai/resume")
+def resume_preview():
+    try:
+        options = GenerateResumeRequest.model_validate(request.get_json())
+    except ValidationError:
+        abort(400, "Invalid application or resume template.")
+    draft, priorities = build_resume(
+        db.session.get(User, g.owner), options.application_id, options.style, options.budget
+    )
+    return jsonify(draft=draft.model_dump(), priorities=priorities)
+
+
+@tracking.post("/applications/<int:app_id>/generate-resume")
+def tailored_resume(app_id):
+    return jsonify(generate_resume(db.session.get(User, g.owner), app_id)), 201
