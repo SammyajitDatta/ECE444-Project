@@ -90,7 +90,7 @@ def parse_job(document):
 
 _MONEY_RATE = re.compile(
     r"(?<![\w$])(?:(USD|CAD|EUR)\s*[$€]?|(US\$|CA?\$|\$|€))\s*"
-    r"(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:/|per\s+)\s*(hour|hr|year|yr)\b", re.I,
+    r"(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:/|per\s+)\s*(hour|hr|year|yr)\b", re.IGNORECASE,
 )
 
 

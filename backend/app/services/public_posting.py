@@ -116,7 +116,7 @@ def fetch_page(url, accept, content_types):
 # Some boards publish the two pay bounds as separate header fields outside the job description.
 _TARGET_RATE = re.compile(
     r"\bHiring\s+Target\s+(Min|Max)\s*:?\s*(CAD|USD|EUR)\s*[$€]?\s*"
-    r"(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*/\s*(Yr|Year|Hr|Hour)\b", re.I,
+    r"(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*/\s*(Yr|Year|Hr|Hour)\b", re.IGNORECASE,
 )
 
 
@@ -155,14 +155,14 @@ def amd_record_pay(record, job_id):
         return evidence
 
     fields = {key: value for key, value in record.items() if re.search(
-        r"salary|compensation|hiring.?target|custom.?field|pay.?range", key, re.I
+        r"salary|compensation|hiring.?target|custom.?field|pay.?range", key, re.IGNORECASE
     )}
     supplemental = json.dumps(fields, ensure_ascii=False) if fields else ""
     return "\n".join(filter(None, (evidence, supplemental)))[:16000]
 
 
 def amd_embedded_pay(raw, job_id):
-    match = re.search(r"<script\b[^>]*>\s*window\.jobDescriptionConfig\s*=\s*", raw, re.I)
+    match = re.search(r"<script\b[^>]*>\s*window\.jobDescriptionConfig\s*=\s*", raw, re.IGNORECASE)
     if match:
         try:
             config, _ = json.JSONDecoder().raw_decode(raw, match.end())

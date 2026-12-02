@@ -1,13 +1,12 @@
-from io import BytesIO
-from pathlib import Path
 import os
 import shutil
 import subprocess
+from io import BytesIO
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from flask import abort
 from PIL import Image, ImageDraw, ImageOps
-
 
 MAX_UPLOAD = 20 * 1024 * 1024
 
