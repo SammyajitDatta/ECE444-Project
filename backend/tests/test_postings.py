@@ -4,12 +4,11 @@ from io import BytesIO
 from unittest.mock import Mock
 
 import pytest
-from werkzeug.datastructures import FileStorage
-from werkzeug.exceptions import HTTPException
-
 from app.adapters.openai_adapter import OpenAIAdapter, strict_schema
 from app.schemas.ai import JobPosting, ProfileChanges
 from app.services import ai_gateway, public_posting
+from werkzeug.datastructures import FileStorage
+from werkzeug.exceptions import HTTPException
 
 
 def test_read_pdf_encodes_original_bytes(pdf_bytes):

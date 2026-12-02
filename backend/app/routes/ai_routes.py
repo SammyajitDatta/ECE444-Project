@@ -1,8 +1,14 @@
 from app.extensions import db
 from app.models import User
+from app.routes.application_routes import owned, payload
 from app.routes.profile_routes import profile_bp
 from app.routes.tracking_routes import tracking
-from app.schemas.ai import DraftEdit, GenerateResumeRequest, OutreachRequest, RecipientChange
+from app.schemas.ai import (
+    DraftEdit,
+    GenerateResumeRequest,
+    OutreachRequest,
+    RecipientChange,
+)
 from app.services.ai_gateway import read_document
 from app.services.ai_workflows import (
     build_resume,
@@ -10,8 +16,12 @@ from app.services.ai_workflows import (
     import_profile,
     parse_job,
 )
-from app.routes.application_routes import owned, payload
-from app.services.outreach import edit_outreach, generate_outreach, refresh_recipient, template_outreach
+from app.services.outreach import (
+    edit_outreach,
+    generate_outreach,
+    refresh_recipient,
+    template_outreach,
+)
 from app.services.public_posting import fetch_posting
 from flask import abort, g, jsonify, request
 from pydantic import ValidationError

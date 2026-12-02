@@ -5,17 +5,16 @@ import ssl
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 
-from flask import current_app
-from google.auth.exceptions import GoogleAuthError
-from requests.exceptions import RequestException
-from sqlalchemy import delete, select, update
-
 from app.adapters.gmail_adapter import send_gmail
 from app.adapters.password_adapter import PasswordAdapter
 from app.extensions import db
 from app.models import AuthIdentity, AuthSession, User
 from app.models.password_reset import PasswordReset
 from app.services.auth_service import AuthError
+from flask import current_app
+from google.auth.exceptions import GoogleAuthError
+from requests.exceptions import RequestException
+from sqlalchemy import delete, select, update
 
 
 def digest(token):

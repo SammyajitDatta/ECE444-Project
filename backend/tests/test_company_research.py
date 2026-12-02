@@ -2,10 +2,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from werkzeug.exceptions import Conflict
-
 from app.models import Job
 from app.services import company_research as research
+from werkzeug.exceptions import Conflict
 
 
 @pytest.fixture

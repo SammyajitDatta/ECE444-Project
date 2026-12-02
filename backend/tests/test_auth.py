@@ -3,7 +3,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-
 from app.adapters.google_adapter import GoogleAdapter, GoogleIdentity, GoogleTokenError
 from app.models import AuthIdentity, User
 from app.services import password_reset

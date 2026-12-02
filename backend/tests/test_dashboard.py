@@ -1,8 +1,7 @@
 from unittest.mock import Mock
 
-from flask import g
-
 from app.routes import dashboard_routes
+from flask import g
 
 
 def test_dashboard_summarizes_owner_queries_and_serializes_utc(app, session, monkeypatch):

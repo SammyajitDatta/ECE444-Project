@@ -2,18 +2,17 @@ from io import BytesIO
 from unittest.mock import Mock
 
 import pytest
-from botocore.exceptions import ClientError
-from flask import g
-from pydantic import ValidationError
-from werkzeug.datastructures import FileStorage, MultiDict
-from werkzeug.exceptions import BadRequest, UnprocessableEntity
-
 from app.models import Document, ProfileLine
 from app.repos.s3_storage_repository import S3StorageRepository
 from app.repos.storage_repository import LocalStorageRepository, validate_storage_key
 from app.routes import profile_routes
 from app.routes import tracking_routes as tracking
 from app.schemas.profile import UserSkillFields
+from botocore.exceptions import ClientError
+from flask import g
+from pydantic import ValidationError
+from werkzeug.datastructures import FileStorage, MultiDict
+from werkzeug.exceptions import BadRequest, UnprocessableEntity
 
 
 @pytest.mark.parametrize("key", ["../file", "/absolute", "resume//1", "resume/CON.txt", "C:\\private", "file."])

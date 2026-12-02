@@ -1,14 +1,12 @@
 import re
 
-from flask import abort
-
 from app.extensions import db
 from app.models.job_application import OutreachDraft
 from app.schemas.ai import OutreachEmail
 from app.services.ai_gateway import generate
 from app.services.ai_workflows import snapshot
 from app.services.company_research import public_entry
-
+from flask import abort
 
 PROMPTS = {
     "coffee_chat": (
