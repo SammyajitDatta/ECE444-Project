@@ -90,7 +90,7 @@ def parse_job(document):
 
 _MONEY_RATE = re.compile(
     r"(?<![\w$])(?:(USD|CAD|EUR)\s*[$€]?|(US\$|CA?\$|\$|€))\s*"
-    r"(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:/|per\s+)\s*(hour|hr|year|yr)\b", re.IGNORECASE,
+    r"(\d+(?:,\d{3})*(?:\.\d{1,2})?)\s*(?:/|per\s+)\s*(hour|hr|year|yr)\b", re.I,
 )
 
 
@@ -345,9 +345,9 @@ def build_resume(user, app_id=None, style="academic", budget=None):
                     value if isinstance(value, (str, list, type(None))) else str(value)
                 )
         context["job"] = posting
-        title = f"{job.title} - {job.company_name_raw}"[:180]
     if not evidence:
         abort(422, "Add profile experience, education, projects or skills before generating.")
+        title = f"{job.title} - {job.company_name_raw}"[:180]
     db.session.remove()
     selection = generate(
         """Select evidence for a single-page resume. The frontend will compare layouts using your rankings.

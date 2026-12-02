@@ -1,5 +1,10 @@
 from uuid import UUID
 
+from flask import abort, g, jsonify, request
+from pydantic import ValidationError
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.exc import StaleDataError
+
 from app.extensions import db
 from app.models import Document
 from app.models.resume import ApplicationResume, Resume, ResumeExport
@@ -13,10 +18,6 @@ from app.routes.tracking_routes import (
     tracking,
 )
 from app.schemas.resume import SaveResume
-from flask import abort, g, jsonify, request
-from pydantic import ValidationError
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm.exc import StaleDataError
 
 
 def can_attach(application, resume):

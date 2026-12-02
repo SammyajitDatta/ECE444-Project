@@ -3,8 +3,8 @@ from uuid import uuid4
 
 from app import models
 from app.extensions import db
-from app.repos.storage_repository import get_storage_repository
 from app.schemas import profile as schema
+from app.repos.storage_repository import get_storage_repository
 from app.services.headshot import MAX_UPLOAD, headshot_png
 from flask import Blueprint, current_app, g, jsonify, request, send_file
 from flask_jwt_extended import get_jwt_identity, jwt_required
