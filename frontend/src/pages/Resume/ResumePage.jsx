@@ -1,6 +1,7 @@
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { loadHeadshot } from '../../api/headshot.js'
+import { authenticatedClient } from '../../api/profile.js'
 import { entry, kinds, move, newDraft, reveal, section, styles, uid, upgradeCourses } from './draft.js'
 import { renderWord } from './renderWord.js'
 import { renderPdf } from './renderPdf.js'
@@ -248,8 +249,9 @@ function ResumeLoader({api,resumeId,rawId}) {
     onSaved={id=>{if(resumeId==='new')navigate('/resumes/'+id,{replace:true})}}/>
 }
 
-export default function ResumePage({api}) {
+export default function ResumePage({token}) {
   const {resumeId}=useParams(),location=useLocation()
+  const api=useMemo(()=>authenticatedClient(token),[token])
   const rawId=new URLSearchParams(location.search).get('applicationId')
   return resumeId ? <ResumeLoader key={resumeId+location.search} api={api} resumeId={resumeId} rawId={rawId}/> : <ResumeList api={api}/>
 }

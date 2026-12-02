@@ -1,3 +1,6 @@
+import hashlib
+import json
+
 from sqlalchemy import (
     CheckConstraint,
     ForeignKeyConstraint,
@@ -28,6 +31,8 @@ class JobApplication(TimestampMixin, db.Model):
     id = db.Column(db.BigInteger, primary_key=True)
     user_id = db.Column(db.BigInteger, nullable=False)
     job_id = db.Column(db.BigInteger, nullable=False)
+    resume_document_id = db.Column(db.BigInteger)
+    cover_letter_document_id = db.Column(db.BigInteger)
     status = db.Column(ApplicationStatus(), nullable=False, default="pending")
     source = db.Column(db.String(100))
     external_application_id = db.Column(db.String(220))
@@ -52,6 +57,16 @@ class JobApplication(TimestampMixin, db.Model):
         ForeignKeyConstraint(
             ["user_id"], ["users.id"], ondelete="CASCADE", name="fk_application_user"
         ),
+        ForeignKeyConstraint(
+            ["resume_document_id", "user_id"],
+            ["documents.id", "documents.user_id"],
+            name="fk_app_owned_resume",
+        ),
+        ForeignKeyConstraint(
+            ["cover_letter_document_id", "user_id"],
+            ["documents.id", "documents.user_id"],
+            name="fk_app_owned_cover_letter",
+        ),
         Index("ix_applications_user_status", "user_id", "status"),
         Index("ix_applications_job", "job_id"),
         CheckConstraint(
@@ -63,6 +78,22 @@ class JobApplication(TimestampMixin, db.Model):
         "User", back_populates="applications", foreign_keys=[user_id]
     )
     job = db.relationship("Job", back_populates="applications", foreign_keys=[job_id])
+    resume_document = db.relationship(
+        "Document",
+        back_populates="applications_as_resume",
+        foreign_keys=[resume_document_id],
+    )
+    cover_letter_document = db.relationship(
+        "Document",
+        back_populates="applications_as_cover_letter",
+        foreign_keys=[cover_letter_document_id],
+    )
+    interviews = db.relationship(
+        "Interview",
+        back_populates="application",
+        cascade="all, delete-orphan",
+        order_by="Interview.start_at",
+    )
     status_history = db.relationship(
         "ApplicationStatusHistory",
         back_populates="application",
@@ -70,11 +101,19 @@ class JobApplication(TimestampMixin, db.Model):
         order_by="ApplicationStatusHistory.changed_at",
     )
 
-    @property
-    def resume_document(self):
-        return next((link.document for link in self.job.documents if link.document.document_type == "resume"), None)
 
-    @property
-    def resume_document_id(self):
-        doc = self.resume_document
-        return doc.id if doc else None
+class OutreachDraft(db.Model):
+    __tablename__ = "outreach_drafts"
+    application_id = db.Column(
+        db.BigInteger,
+        db.ForeignKey("job_applications.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    kind = db.Column(db.String(20), primary_key=True)
+    recipient = db.Column(db.String(120), nullable=False)
+    subject = db.Column(db.String(49), nullable=False)
+    body = db.Column(db.Text, nullable=False)
+
+    def as_dict(self):
+        fields = {"recipient": self.recipient, "subject": self.subject, "body": self.body}
+        return {**fields, "revision": hashlib.sha256(json.dumps(fields).encode()).hexdigest()}

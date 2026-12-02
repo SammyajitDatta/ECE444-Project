@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
-function AttachmentDialog({ api, onPick, onClose }) {
+export const documentTypes = { resume: 'Resume', cover_letter: 'Cover letter', transcript: 'Transcript' }
+
+function AttachmentDialog({ mode, kind, api, busy, onPick, onClear, onClose }) {
   const dialog = useRef(null)
   const [query, setQuery] = useState('')
   const [docs, setDocs] = useState(null)
@@ -11,51 +13,56 @@ function AttachmentDialog({ api, onPick, onClose }) {
     return () => element.close()
   }, [])
   useEffect(() => {
+    if (mode !== 'select') return
     let active = true
-    api('/documents?type=resume').then(items => { if (active) setDocs(items) })
+    api('/documents?type=' + kind).then(items => { if (active) setDocs(items) })
       .catch(err => { if (active) setError(err.message) })
     return () => { active = false }
-  }, [api])
+  }, [api, kind, mode])
   const matches = docs?.filter(doc => [doc.title, doc.original_filename].some(value =>
     value?.toLowerCase().includes(query.trim().toLowerCase())))
   return <dialog ref={dialog} className="attachment-dialog" aria-labelledby="attachment-dialog-title"
-    onCancel={e => { e.preventDefault(); onClose() }}>
-    <h2 id="attachment-dialog-title">Select saved résumé</h2>
+    onCancel={e => { e.preventDefault(); if (!busy) onClose() }}>
+    <h2 id="attachment-dialog-title">{mode === 'select' ? 'Select saved ' + documentTypes[kind].toLowerCase() : 'Clear resume attachment?'}</h2>
+    {mode === 'select' ? <>
       <input autoFocus type="search" aria-label="Search saved documents" placeholder="Search by title or filename" value={query}
         onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }}/>
       {error ? <p role="alert">{error}</p> : !docs ? <p role="status">Loading documents…</p> :
         matches.length ? <ul>{matches.map(doc => <li key={doc.id}><button type="button" onClick={() => onPick(doc)}>
           <strong>{doc.title}</strong><small>{doc.original_filename}</small></button></li>)}</ul> :
         <p>{query ? 'No matching documents.' : 'No saved documents of this type.'}</p>}
-    <button type="button" onClick={onClose}>Cancel</button>
+    </> : <><p>Keep the editable resume in Your resumes, or delete it and remove its builder links everywhere. Exported PDFs stay in Documents.</p>
+      <div className="attachment-actions"><button disabled={busy} type="button" onClick={() => onClear(false)}>Unlink and keep builder</button>
+      <button disabled={busy} type="button" className="remove-action" onClick={() => onClear(true)}>Delete builder</button></div></>}
+    <button disabled={busy} type="button" onClick={onClose}>Cancel</button>
   </dialog>
 }
 
-export default function ApplicationDocuments({ documents = [], applicationId, draftId, pending, busy, api, onCleared, onClearing }) {
-  const [selected, setSelected] = useState(null)
-  const [fileName, setFileName] = useState('')
-  const [choosing, setChoosing] = useState(false)
+export default function ApplicationDocuments({ documents = [], draftId, applicationId, pending, busy, api, onCleared, onClearing }) {
+  const [selected, setSelected] = useState({})
+  const [files, setFiles] = useState({})
+  const [modal, setModal] = useState(null)
+  const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
-  const input = useRef(null)
-  const doc = selected || documents.find(item => item.document_type === 'resume')
-  const builder = doc?.source_resume_id || (!doc && draftId)
-
-  async function clear() {
+  const inputs = useRef({})
+  async function clear(kind, doc, builder, deleteBuilder = false) {
     setError('')
-    if (selected || fileName) {
-      if (input.current) input.current.value = ''
-      setFileName('')
-      setSelected(null)
+    if (files[kind] || selected[kind]) {
+      if (inputs.current[kind]) inputs.current[kind].value = ''
+      setFiles(old => ({...old, [kind]: null}))
+      setSelected(old => ({...old, [kind]: null}))
       return
     }
-    onClearing(true)
+    setWorking(true)
+    onClearing?.(true)
     try {
-      const updated = await api('/applications/' + applicationId + '/attachments/resume', 'DELETE', { document_id: doc.id })
-      onCleared(updated)
+      const updated = await api('/applications/' + applicationId + '/attachments/' + kind, 'DELETE', {
+        document_id: doc?.id ?? null, builder_id: builder ?? null, delete_builder: deleteBuilder,
+      })
+      onCleared?.(updated)
     } catch (err) { setError(err.message) }
-    finally { onClearing(false) }
+    finally { setModal(null); setWorking(false); onClearing?.(false) }
   }
-
   async function download(doc) {
     try {
       setError('')
@@ -68,26 +75,31 @@ export default function ApplicationDocuments({ documents = [], applicationId, dr
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch (err) { setError(err.message) }
   }
-  return <section aria-label="Application resume" className="attachment-section">
-    <div className="attachment-heading"><h2>Résumé</h2><small>Optional PDF · up to 20 MiB</small></div>
-    <div className="attachment-slot">
-      {doc && <button type="button" className="attachment-name" onClick={() => download(doc)}>{doc.title || doc.original_filename}</button>}
-      {fileName && <small>{fileName}</small>}
-      {selected && <input type="hidden" name="resume_document_id" value={selected.id}/>}
-      <div className="attachment-actions">
-        <label className="file-action" hidden={Boolean(doc || fileName)}>Upload PDF
-          <input ref={input} type="file" name="resume" aria-label="Upload résumé PDF" accept=".pdf,application/pdf" disabled={busy || Boolean(doc)}
-            onChange={event => setFileName(event.target.files[0]?.name || '')}/>
-        </label>
-        {doc || fileName
-          ? <button type="button" disabled={busy} onClick={clear}>Clear</button>
-          : <button type="button" disabled={busy} onClick={() => setChoosing(true)}>Select saved</button>}
-        {!selected && !fileName && (builder || (pending && !doc)) &&
-          <button type="submit" value="resume" disabled={busy}>{builder ? 'Open résumé draft' : 'Generate tailored résumé'}</button>}
-      </div>
-    </div>
+  return <section aria-label="Application documents" className="attachment-section">
+    <div className="attachment-heading"><h2>Documents</h2><small>Optional PDFs · 20 MiB each</small></div>
+    <div className="attachment-row">{Object.entries(documentTypes).map(([kind, title]) => {
+      const doc = selected[kind] || documents.find(item => item.document_type === kind)
+      const builder = doc?.source_resume_id || (kind === 'resume' && !doc ? draftId : null)
+      const name = files[kind] || doc?.title || doc?.original_filename || (builder && 'Resume draft')
+      const disabled = busy || working
+      return <div className="attachment-slot" key={kind}><strong>{title}</strong>
+        {doc ? <button type="button" className="attachment-name" title={name} onClick={() => download(doc)}>{name}</button> : name && <small>{name}</small>}
+        {selected[kind] && <input type="hidden" name={kind+'_document_id'} value={selected[kind].id}/>}
+        <div className="attachment-actions"><label hidden={!!name} className="file-action">
+          <input ref={el=>{inputs.current[kind]=el}} type="file" name={kind} disabled={disabled || !!doc || !!builder} aria-label={'Upload '+title}
+            accept=".pdf,application/pdf" onChange={e=>setFiles(old=>({...old,[kind]:e.target.files[0]?.name}))}/>
+          ↑ Upload PDF</label>
+          {name ? <button type="button" disabled={disabled} onClick={()=>{
+            if (builder && !selected[kind]) setModal({mode:'clear',kind,doc,builder})
+            else clear(kind,doc,builder)
+          }}>Clear</button> : <button type="button" disabled={disabled} onClick={()=>setModal({mode:'select',kind})}>Select saved</button>}
+          {kind==='resume' && (builder || (pending && !name)) && <button type="submit" value="generate" disabled={disabled}
+            data-builder={builder || ''}>{builder ? 'Open builder' : 'Generate resume'}</button>}
+        </div></div>
+    })}</div>
     {error && <p role="alert">{error}</p>}
-    {choosing && <AttachmentDialog api={api} onClose={() => setChoosing(false)}
-      onPick={item => { setSelected(item); setChoosing(false) }}/>}
+    {modal && <AttachmentDialog {...modal} api={api} busy={working} onClose={()=>setModal(null)}
+      onPick={doc=>{setSelected(old=>({...old,[modal.kind]:doc}));setModal(null)}}
+      onClear={remove=>clear(modal.kind,modal.doc,modal.builder,remove)}/>}
   </section>
 }

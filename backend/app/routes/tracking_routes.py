@@ -3,10 +3,18 @@ from datetime import UTC, date, datetime, time
 from io import BytesIO
 from pathlib import PureWindowsPath
 
+from flask import Blueprint, current_app, g, jsonify, request, send_file
+from flask_jwt_extended import get_jwt_identity, jwt_required
+from pydantic import AwareDatetime, TypeAdapter, ValidationError
+from pypdf import PdfReader
+from sqlalchemy.dialects.postgresql import insert
+from werkzeug.exceptions import HTTPException, abort
+
 from app.extensions import db
 from app.models import (
     Company,
     Document,
+    Interview,
     Job,
     JobApplication,
     JobDocument,
@@ -16,15 +24,9 @@ from app.models.common import normalize_name, utcnow
 from app.models.resume import ApplicationResume, Resume, ResumeExport
 from app.repos.storage_repository import get_storage_repository
 from app.schemas.job_extras import JobExtras, Status, apply_job_extras
-from flask import Blueprint, current_app, g, jsonify, request, send_file
-from flask_jwt_extended import get_jwt_identity, jwt_required
-from pydantic import AwareDatetime, TypeAdapter, ValidationError
-from pypdf import PdfReader
-from sqlalchemy.dialects.postgresql import insert
-from werkzeug.exceptions import HTTPException, abort
 
 tracking = Blueprint("tracking", __name__, url_prefix="/api")
-TYPES = ("resume",)
+TYPES = ("resume", "cover_letter", "transcript")
 MAX_PDF_BYTES = 20 * 1024 * 1024
 
 
@@ -35,7 +37,7 @@ def authenticate():
     if not user or not user.is_active:
         abort(403, "Account unavailable")
     g.owner = user.id
-    request.max_content_length = MAX_PDF_BYTES + 1024 * 1024
+    request.max_content_length = 3 * MAX_PDF_BYTES + 1024 * 1024
 
 
 @tracking.errorhandler(HTTPException)
@@ -123,6 +125,18 @@ def document_json(doc):
     }
 
 
+@tracking.post("/documents")
+def create_document():
+    title = required_text("title")
+    kind = request.form.get("document_type")
+    if kind not in TYPES or set(request.files) != {"file"}:
+        abort(400, "Provide document_type (resume, cover_letter, transcript) and file")
+    upload = pdf_upload("file")
+    with storage_transaction() as (storage, keys):
+        doc = save_document(kind, title, upload, storage, keys)
+    return jsonify(document_json(doc)), 201
+
+
 @tracking.get("/documents")
 def documents():
     docs = Document.query.filter_by(user_id=g.owner).order_by(Document.id.desc())
@@ -180,6 +194,10 @@ def attach_document(application, doc):
             user_id=g.owner, job_id=job.id, document_id=doc.id, display_name=doc.title
         )
     )
+    if doc.document_type == "resume":
+        application.resume_document_id = doc.id
+    elif doc.document_type == "cover_letter":
+        application.cover_letter_document_id = doc.id
 
 
 def attach_selected(application):
@@ -202,6 +220,42 @@ def remove_builder(key):
     ApplicationResume.query.filter_by(resume_id=key).delete()
     ResumeExport.query.filter_by(resume_id=key).delete()
     db.session.delete(resume)
+
+
+@tracking.delete("/documents/<int:document_id>")
+def delete_document(document_id):
+    backup = key = None
+    storage = get_storage_repository()
+    try:
+        with storage_transaction():
+            doc = Document.query.filter_by(
+                id=document_id, user_id=g.owner
+            ).first_or_404()
+            # Clear the document FK only; composite owner keys must stay intact.
+            for field in ("resume_document_id", "cover_letter_document_id"):
+                JobApplication.query.filter_by(**{field: doc.id}).update({field: None})
+            Interview.query.filter_by(transcript_document_id=doc.id).update(
+                {"transcript_document_id": None}
+            )
+            JobDocument.query.filter_by(document_id=doc.id).delete()
+            Resume.query.filter_by(document_id=doc.id).update(
+                {"document_id": None, "exported_revision": None}
+            )
+            ResumeExport.query.filter_by(document_id=doc.id).delete()
+            key = doc.file_url.lstrip("/") if doc.file_url else None
+            Document.query.filter_by(id=doc.id).delete()
+            if key:
+                try:
+                    backup = storage.read(key)
+                except FileNotFoundError:
+                    pass
+                if backup is not None:
+                    storage.delete(key)
+    except Exception:
+        if backup is not None:
+            storage.save(key, backup)
+        raise
+    return "", 204
 
 
 def application_json(application):
@@ -234,6 +288,22 @@ def lookup_company():
     )
 
 
+@tracking.patch("/documents/<int:document_id>")
+def rename_document(document_id):
+    title = required_text("title")
+    with storage_transaction():
+        doc = Document.query.filter_by(id=document_id, user_id=g.owner).first()
+        if doc is None:
+            abort(404, "Document unavailable")
+        doc.title = title
+        db.session.execute(
+            db.update(JobDocument)
+            .where(JobDocument.document_id == doc.id, JobDocument.user_id == g.owner)
+            .values(display_name=title)
+        )
+    return jsonify(document_json(doc))
+
+
 def resolve_company(company):
     normalized = normalize_name(company)
     if len(normalized) > 220:
@@ -260,7 +330,7 @@ def create_application():
         abort(400, str(error))
     company, position = required_text("company"), required_text("position")
     if set(request.files).difference(TYPES):
-        abort(400, "Only a resume PDF can be attached")
+        abort(400, "Supported file fields are resume, cover_letter and transcript")
     uploads = {kind: pdf_upload(kind) for kind in TYPES if kind in request.files}
     with storage_transaction() as (storage, keys):
         matched = resolve_company(company)
@@ -310,7 +380,18 @@ def create_application():
         for kind, upload in uploads.items():
             title = unique_title(f"{prefix[: 219 - len(kind)]}_{kind}")
             doc = save_document(kind, title, upload, storage, keys)
-            attach_document(application, doc)
+            db.session.add(
+                JobDocument(
+                    user_id=g.owner,
+                    job_id=job.id,
+                    document_id=doc.id,
+                    display_name=title,
+                )
+            )
+            if kind == "resume":
+                application.resume_document_id = doc.id
+            elif kind == "cover_letter":
+                application.cover_letter_document_id = doc.id
     return jsonify(application_json(application)), 201
 
 

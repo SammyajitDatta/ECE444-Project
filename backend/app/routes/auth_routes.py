@@ -7,6 +7,8 @@ from app.schemas.auth import (
     AuthUser,
     ConfigResponse,
     ErrorResponse,
+    ForgotPasswordRequest,
+    ResetPasswordRequest,
     GoogleLoginRequest,
     LoginRequest,
     LoginResponse,
@@ -14,6 +16,7 @@ from app.schemas.auth import (
     RegisterRequest,
 )
 from app.services.auth_service import AuthError, AuthService
+from app.services.password_reset import request_reset, reset_password
 from flask import Blueprint, current_app, jsonify, request
 from flask_jwt_extended import (
     get_jwt,
@@ -124,5 +127,26 @@ def me():
     return jsonify(
         AuthUser.model_validate(
             _service().me(int(get_jwt_identity()), get_jwt()["sid"])
+        ).model_dump()
+    )
+
+
+@auth_bp.post("/forgot-password")
+def forgot_password():
+    request_reset(_payload(ForgotPasswordRequest).email)
+    return jsonify(
+        MessageResponse(
+            message="If this email has a password account, you will receive a reset link."
+        ).model_dump()
+    )
+
+
+@auth_bp.post("/reset-password")
+def change_forgotten_password():
+    payload = _payload(ResetPasswordRequest)
+    reset_password(payload.token, payload.password)
+    return jsonify(
+        MessageResponse(
+            message="Password updated. Sign in with your new password."
         ).model_dump()
     )

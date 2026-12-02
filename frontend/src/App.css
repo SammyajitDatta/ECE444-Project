@@ -143,6 +143,15 @@
   cursor: pointer;
 }
 
+.home-header {
+  position: absolute;
+  inset-block-start: 1rem;
+  inset-inline-end: 1rem;
+  display: grid;
+  justify-items: end;
+  gap: 0.5rem;
+}
+
 @media (max-width: 28rem) {
   .auth-name-fields {
     grid-template-columns: 1fr;
